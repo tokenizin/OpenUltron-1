@@ -594,12 +594,11 @@ sessions_router = APIRouter(prefix="/v1/sessions", tags=["sessions"])
 async def list_sessions(request: Request, limit: int = 20):
     """List active sessions."""
     try:
-        from ultron.sessions.store import SessionStore
+        from ultron.server.session_store import SessionStore
 
-        store = SessionStore()
-        sessions = store.recent(limit=limit)
-        items = [s.to_dict() if hasattr(s, "to_dict") else str(s) for s in sessions]
-        return {"sessions": items}
+        store = getattr(request.app.state, "session_store", None) or SessionStore()
+        sessions = store.list_recent_sessions(limit=limit)
+        return {"sessions": sessions}
     except Exception as exc:
         return {"sessions": [], "error": str(exc)}
 
@@ -1361,6 +1360,13 @@ def include_all_routes(app) -> None:
     app.include_router(speech_router)
     app.include_router(feedback_router)
     app.include_router(optimize_router)
+
+    try:
+        from ultron.server.monitor_routes import monitor_router
+
+        app.include_router(monitor_router)
+    except Exception:
+        logger.debug("Monitor routes not available", exc_info=True)
 
     # Agent Manager routes (if available)
     try:

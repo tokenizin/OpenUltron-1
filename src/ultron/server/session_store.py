@@ -196,6 +196,30 @@ class SessionStore:
         return row["channel_type"] if row else None
 
     @_db_locked
+    def list_recent_sessions(self, limit: int = 100) -> List[Dict[str, Any]]:
+        """Return recent channel sessions with a short preview for monitors."""
+        rows = self._db.execute(
+            "SELECT sender_id, channel_type, conversation_history, updated_at "
+            "FROM channel_sessions ORDER BY updated_at DESC LIMIT ?",
+            (max(1, min(limit, 500)),),
+        ).fetchall()
+        result: List[Dict[str, Any]] = []
+        for row in rows:
+            history: List[Dict[str, str]] = json.loads(row["conversation_history"] or "[]")
+            preview = ""
+            if history:
+                preview = history[-1].get("content", "")
+            result.append(
+                {
+                    "sender_id": row["sender_id"],
+                    "channel_type": row["channel_type"],
+                    "updated_at": row["updated_at"],
+                    "preview": preview,
+                }
+            )
+        return result
+
+    @_db_locked
     def get_notification_targets(self) -> List[Dict[str, str]]:
         """Return all senders with a notification channel."""
         rows = self._db.execute(
