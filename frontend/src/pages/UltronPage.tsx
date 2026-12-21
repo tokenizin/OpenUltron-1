@@ -11,6 +11,7 @@ import { monthStats } from '../lib/supportStats';
 import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
+import { BUBBLE_BANDS, VoiceBubble, bandsFromSpectrum, synthBands } from '../lib/voiceBubble';
 import { UltronTour, VOICE } from '../components/UltronTour';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -70,7 +71,7 @@ type Settings = {
   sensitivity: number; // 1 (noisy room) .. 5 (quiet room)
   pauseMs: number; // silence that ends your sentence
   bargeIn: boolean; // talking while Ultron speaks interrupts it
-  orb: 'neural' | 'classic'; // neural = v3 particle orb (WebGL), classic = filament web
+  orb: 'neural' | 'classic' | 'bubble'; // neural = v3 particle orb (WebGL), classic = filament web, bubble = black halftone sphere driven by the voice spectrum
 };
 
 const DEFAULTS: Settings = {
@@ -126,7 +127,10 @@ function loadSettings(): Settings {
     // Ultron -> Ultron: move old saved settings onto Ultron's voice and colour once.
     if (saved.ultron !== 2) Object.assign(saved, { ultron: 2, engine: 'ultron', accent: 'ultron' });
     // An older build saved the humanoid as an orb style; it is a separate look now.
-    if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
+    if (saved.orb !== 'neural' && saved.orb !== 'classic' && saved.orb !== 'bubble') delete saved.orb;
+    // /ultron?orb=bubble previews a core style without touching the saved setting
+    const forced = new URLSearchParams(window.location.search).get('orb');
+    if (forced === 'neural' || forced === 'classic' || forced === 'bubble') saved.orb = forced;
     return { ...DEFAULTS, ...saved };
   } catch {
     return DEFAULTS;
@@ -1247,7 +1251,10 @@ export function UltronPage() {
     const orb = settingsRef.current.orb === 'neural' ? NeuralOrb.create(canvas) : null;
     const g = orb ? null : canvas.getContext('2d');
     const buf = new Float32Array(1024);
-    const mesh = orb ? null : makeMesh();
+    const bubble = !orb && settingsRef.current.orb === 'bubble' ? new VoiceBubble() : null;
+    const mesh = orb || bubble ? null : makeMesh();
+    const spec = new Uint8Array(512); // analyser byte spectrum (fftSize 1024)
+    const bands = new Float32Array(BUBBLE_BANDS);
     const orbParams = new OrbParams();
     const orbDemo = new URLSearchParams(window.location.search).has('orbdemo'); // tour of every state
     let orbState: OrbState = 'idle';
@@ -1327,6 +1334,26 @@ export function UltronPage() {
           sinceDone: tour ? tour.sinceDone : (t - o.doneAt) / 1000,
           accent: ACCENTS[settingsRef.current.accent].c,
         });
+        return;
+      }
+      if (bubble && g && lookRef.current !== 'humanoid') {
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.clearRect(0, 0, size, size);
+        const tour = orbDemo ? demoFrame(t / 1000) : null;
+        const level = tour ? Math.max(tour.amp, tour.listen) : lvl;
+        // Real spectrum while the mic (listening) or Ultron's voice (speaking) is an audio stream;
+        // browser voices have none, so those get a synthetic one at the same level.
+        const live = tour ? null : p === 'speaking' && sourceRef.current ? outAnalyserRef.current : p === 'listening' ? micAnalyserRef.current : null;
+        let b: Float32Array | null = null;
+        if (live) {
+          live.getByteFrequencyData(spec);
+          b = bandsFromSpectrum(spec, live.context.sampleRate, bands);
+        } else if (level > 0.01) {
+          b = synthBands(level, t / 1000, bands);
+        }
+        const dt = lastT ? (t - lastT) / 1000 : 0;
+        lastT = t;
+        bubble.render(g, { size, t: t / 1000, dt, level, bands: b, accent: ACCENTS[settingsRef.current.accent].c });
         return;
       }
       if (!g || !mesh) return;
@@ -1802,6 +1829,7 @@ export function UltronPage() {
               <select value={settings.orb} onChange={(e) => update({ orb: e.target.value as Settings['orb'] })}>
                 <option value="neural">Neural orb (red dust cloud, reacts to every state)</option>
                 <option value="classic">Classic web (lighter, no WebGL)</option>
+                <option value="bubble">Voice bubble (black halftone sphere, moves with your voice's frequencies)</option>
               </select>
             </label>
 
