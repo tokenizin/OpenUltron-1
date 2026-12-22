@@ -91,7 +91,8 @@ def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
         CLOUD_MODEL,
         "ultron-free",
     ):  # OmniRoute's combo name means nothing to a provider
-        model = default
+        # "custom" has no default of its own: use the model the owner named.
+        model = default or BRAIN_MODEL
     elif name == "nvidia" and model.startswith("nvidia/") and model.count("/") >= 2:
         model = model.removeprefix("nvidia/")
     return f"{base}/chat/completions", {"Authorization": f"Bearer {key}"}, model
@@ -618,11 +619,18 @@ def _skip_dead_omniroute(url: str, headers: dict[str, str]) -> bool:
     )
 
 
+def _local_headers() -> dict[str, str]:
+    """A hosted Ollama can sit behind a key, like the /api/tags calls in routes.py."""
+    key = os.environ.get("OLLAMA_API_KEY", "").strip()
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
 def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
     t = time.time()
     r = httpx.post(
         f"{LOCAL_URL}/api/chat",
         json=_local_payload(messages, stream=False),
+        headers=_local_headers(),
         timeout=httpx.Timeout(120, connect=2.0),
     )
     r.raise_for_status()
@@ -639,6 +647,7 @@ def _local_stream(messages: list[dict[str, Any]]):
         "POST",
         f"{LOCAL_URL}/api/chat",
         json=_local_payload(messages, stream=True),
+        headers=_local_headers(),
         timeout=httpx.Timeout(120, connect=2.0, read=60),
     ) as r:
         r.raise_for_status()
@@ -670,7 +679,8 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
     if _skip_dead_omniroute(url, headers):
         return _local(messages)
     body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": 700}
-    if not headers:  # OmniRoute; providers differ on reasoning_effort, so only there
+    # OmniRoute; providers differ on reasoning_effort, so elsewhere only when asked for
+    if not headers or os.environ.get("ULTRON_BRAIN_EFFORT"):
         body["reasoning_effort"] = "none"
     if tools:
         body["tools"] = _tools()
@@ -714,7 +724,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
         "model": model_id,
         "messages": messages,
         "max_tokens": 2000 if effort else 700,  # thinking counts toward the limit
-        "reasoning_effort": effort or os.environ.get("ULTRON_BRAIN_EFFORT", "none"),
+        "reasoning_effort": effort or os.environ.get("ULTRON_BRAIN_EFFORT") or "none",
         "temperature": float(
             os.environ.get("ULTRON_BRAIN_TEMP", "0.2")
         ),  # steady tool picks
@@ -722,7 +732,10 @@ def _chat_stream(  # -> Generator[str, None, dict]
         "tools": _tools(own_browser),
     }
     if headers:  # a provider directly: some reject reasoning_effort
-        body.pop("reasoning_effort")
+        # Setting ULTRON_BRAIN_EFFORT says this one takes it. Ollama's Qwen3 needs
+        # "none" here, or it thinks silently for seconds before every spoken reply.
+        if not os.environ.get("ULTRON_BRAIN_EFFORT"):
+            body.pop("reasoning_effort")
         # OpenAI's GPT-6 and Claude's new models refuse a temperature
         if "api.openai.com" in url or "api.anthropic.com" in url:
             body.pop("temperature")

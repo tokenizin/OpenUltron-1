@@ -54,7 +54,7 @@ export function UltronTour({ start, onClose }: { start: number; onClose: () => v
           <>
             <h2>Talking to me</h2>
             <ul>
-              <li>Start with <b>“Ultron”</b>, then ask. For a minute after I answer, just keep talking.</li>
+              <li>Start with <b>“Ultron”</b>, then ask. For 30 seconds after I answer, just keep talking.</li>
               <li>Press <kbd>Space</kbd>, click the orb, or toggle <b>Hands-free</b> to listen without pressing a button.</li>
               <li>Talk over me, or say <b>“stop”</b>, to cut me off.</li>
               <li>Prefer typing? Use the box at the bottom.</li>
