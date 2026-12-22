@@ -12,6 +12,7 @@ import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
 import { BUBBLE_BANDS, VoiceBubble, bandsFromSpectrum, synthBands } from '../lib/voiceBubble';
+import { LOCAL_MODEL, migrateLocalModel } from '../lib/localModel';
 import { UltronTour, VOICE } from '../components/UltronTour';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -64,7 +65,9 @@ type Settings = {
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
   rate: number;
-  model: 'ultron-free' | 'qwen3.5:2b';
+  // 'ultron-free' (cloud-first brain) or LOCAL_MODEL (local-only); a plain
+  // string because the local model is build-time configurable (lib/localModel).
+  model: string;
   replyStyle: 'short' | 'detailed';
   callMe: string;
   creator: string; // used only on this PC, never sent to the cloud model
@@ -94,7 +97,6 @@ const DEFAULTS: Settings = {
   orb: 'neural',
 };
 
-const LOCAL_MODEL = 'qwen3.5:2b';
 const ONSET_MS = 120;
 const MAX_UTTERANCE_MS = 20000;
 const IDLE_RECORDER_RESET_MS = 12000;
@@ -131,6 +133,9 @@ function loadSettings(): Settings {
     if (saved.hud !== 1) Object.assign(saved, { hud: 1, accent: 'tokenizin' });
     // An older build saved the humanoid as an orb style; it is a separate look now.
     if (saved.orb !== 'neural' && saved.orb !== 'classic' && saved.orb !== 'bubble') delete saved.orb;
+    // Saved "Local only" picks named qwen3.5:2b, which the hosted Ollama lacks; move them to the current local model.
+    const migratedModel = migrateLocalModel(saved.model);
+    if (migratedModel) saved.model = migratedModel;
     // /ultron?orb=bubble previews a core style without touching the saved setting
     const forced = new URLSearchParams(window.location.search).get('orb');
     if (forced === 'neural' || forced === 'classic' || forced === 'bubble') saved.orb = forced;
@@ -1844,7 +1849,7 @@ export function UltronPage() {
               Brain
               <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
                 <option value="ultron-free">Cloud first (fast, free, auto-fallback)</option>
-                <option value="qwen3.5:2b">Local only (private, slower)</option>
+                <option value={LOCAL_MODEL}>Local only (private, slower)</option>
               </select>
             </label>
 

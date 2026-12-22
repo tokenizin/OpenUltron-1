@@ -37,8 +37,16 @@ WORKDIR /app
 # separate layer from the source copy so dependency installs stay cached when
 # only application code changes.
 COPY pyproject.toml uv.lock README.md ./
+# The locked tflite-runtime==2.14.0 (via ultron-desktop's openwakeword) ships
+# Linux wheels only up to cp311, so it cannot install on this image's Python
+# 3.12 — a frozen Linux install fails resolution outright (verified by a real
+# build). Nothing in src/ imports openwakeword (wake word is a desktop-app
+# feature, not the headless server), so drop just that stanza from the
+# exported requirements in this Linux image and fail loudly if it survives.
 RUN pip install --no-cache-dir uv && \
-    uv export --frozen --no-dev --extra server --extra voice --no-emit-project > requirements.txt && \
+    uv export --frozen --no-dev --extra server --extra voice --extra desktop --extra ultron-desktop --no-emit-project > requirements.txt && \
+    sed -i '/^tflite-runtime==/,/# via openwakeword$/d' requirements.txt && \
+    ! grep -q '^tflite-runtime==' requirements.txt && \
     uv pip install --system --no-deps -r requirements.txt && \
     uv pip install --system --no-deps "maturin>=1.12.6,<2"
 
