@@ -62,7 +62,9 @@ class SendBlueChannel(BaseChannel):
             "SENDBLUE_API_SECRET_KEY", ""
         )
         self._from_number = from_number or os.environ.get("SENDBLUE_FROM_NUMBER", "")
-        self._webhook_secret = webhook_secret
+        self._webhook_secret = webhook_secret or os.environ.get(
+            "SENDBLUE_WEBHOOK_SECRET", ""
+        )
         self._bus = bus
         self._handlers: List[ChannelHandler] = []
         self._status = ChannelStatus.DISCONNECTED

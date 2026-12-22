@@ -7,12 +7,17 @@ import hashlib
 import hmac
 import json
 import logging
+from collections import OrderedDict
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
 from starlette.responses import PlainTextResponse
 
 logger = logging.getLogger(__name__)
+
+# Sendblue does not document its secret header name; accept the likely ones.
+_SENDBLUE_SECRET_HEADERS = ("x-sendblue-secret", "sb-signing-secret")
+_SENDBLUE_SEEN_MAX = 2048
 
 
 def _log_task_exception(task: asyncio.Task) -> None:
@@ -375,7 +380,18 @@ def create_webhook_router(
         if sb is None or not getattr(sb, "webhook_secret", ""):
             logger.error("SendBlue webhook rejected: webhook_secret not configured.")
             return Response("Webhook secret not configured", status_code=403)
-        header_secret = request.headers.get("x-sendblue-secret", "")
+        # Sendblue's docs do not name the secret header, so accept the known
+        # candidates; the value is still compared in constant time.
+        header_secret = next(
+            (
+                v
+                for v in (
+                    request.headers.get(h, "") for h in _SENDBLUE_SECRET_HEADERS
+                )
+                if v
+            ),
+            "",
+        )
         if not hmac.compare_digest(header_secret, sb.webhook_secret):
             return Response("Invalid secret", status_code=403)
 
@@ -388,6 +404,19 @@ def create_webhook_router(
 
         if not from_number or not content:
             return Response("OK", status_code=200)
+
+        # Sendblue delivers at least once (retries on 5xx / 45 s timeout), so
+        # drop repeats of the same message_handle instead of replying twice.
+        handle = payload.get("message_handle", "")
+        if handle:
+            seen = getattr(request.app.state, "_sendblue_seen", None)
+            if seen is None:
+                seen = request.app.state._sendblue_seen = OrderedDict()
+            if handle in seen:
+                return Response("OK", status_code=200)
+            seen[handle] = True
+            while len(seen) > _SENDBLUE_SEEN_MAX:
+                seen.popitem(last=False)
 
         # Capture sb for the closure
         reply_channel = sb

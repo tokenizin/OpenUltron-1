@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import threading
 import uuid
 import weakref
@@ -31,6 +32,46 @@ from ultron.server.models import (
 )
 
 router = APIRouter()
+
+
+def _unwrap_inference_engine(engine: Any) -> Any:
+    """Peel InstrumentedEngine (and similar) wrappers."""
+    for _ in range(4):
+        inner = (
+            getattr(engine, "_engine", None)
+            or getattr(engine, "_inner", None)
+            or getattr(engine, "inner", None)
+        )
+        if inner is None:
+            break
+        engine = inner
+    return engine
+
+
+def _ollama_http_target(engine: Any, engine_name: str) -> tuple[str, dict[str, str]] | None:
+    """Resolve Ollama base URL and auth headers for pull/delete admin APIs."""
+    headers: dict[str, str] = {}
+    key = os.environ.get("OLLAMA_API_KEY", "").strip()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+
+    candidates: list[Any] = []
+    root = _unwrap_inference_engine(engine)
+    is_multi = engine_name == "multi" or getattr(root, "engine_id", "") == "multi"
+    if is_multi:
+        for _name, eng in getattr(root, "_engines", []):
+            eng = _unwrap_inference_engine(eng)
+            if _name == "ollama" or getattr(eng, "engine_id", "") == "ollama":
+                candidates.append(eng)
+                break
+    elif engine_name == "ollama" or getattr(root, "engine_id", "") == "ollama":
+        candidates.append(root)
+
+    for eng in candidates:
+        host = getattr(eng, "_host", None)
+        if host:
+            return str(host).rstrip("/"), headers
+    return None
 
 
 def _to_messages(chat_messages) -> list[Message]:
@@ -1226,21 +1267,22 @@ async def pull_model(request: Request):
 
     engine = request.app.state.engine
     engine_name = getattr(request.app.state, "engine_name", "")
-    # Only Ollama supports pulling
-    if engine_name != "ollama" and getattr(engine, "engine_id", "") != "ollama":
+    target = _ollama_http_target(engine, engine_name)
+    if not target:
         raise HTTPException(
             status_code=501,
-            detail="Model pulling is only supported with the Ollama engine",
+            detail="Model pulling is only supported when an Ollama engine is configured",
         )
 
     import httpx as _httpx
 
-    host = getattr(engine, "_host", "http://localhost:11434")
+    host, headers = target
     try:
         async with _httpx.AsyncClient(base_url=host, timeout=600.0) as client:
             resp = await client.post(
                 "/api/pull",
                 json={"name": model_name, "stream": False},
+                headers=headers,
             )
         resp.raise_for_status()
     except (_httpx.ConnectError, _httpx.TimeoutException) as exc:
@@ -1259,18 +1301,23 @@ async def delete_model(model_name: str, request: Request):
     """Delete a model from Ollama."""
     engine = request.app.state.engine
     engine_name = getattr(request.app.state, "engine_name", "")
-    if engine_name != "ollama" and getattr(engine, "engine_id", "") != "ollama":
-        raise HTTPException(status_code=501, detail="Only supported with Ollama engine")
+    target = _ollama_http_target(engine, engine_name)
+    if not target:
+        raise HTTPException(
+            status_code=501,
+            detail="Model delete is only supported when an Ollama engine is configured",
+        )
 
     import httpx as _httpx
 
-    host = getattr(engine, "_host", "http://localhost:11434")
+    host, headers = target
     try:
         async with _httpx.AsyncClient(base_url=host, timeout=30.0) as client:
             resp = await client.request(
                 "DELETE",
                 "/api/delete",
                 json={"name": model_name},
+                headers=headers,
             )
         resp.raise_for_status()
     except (_httpx.ConnectError, _httpx.TimeoutException) as exc:

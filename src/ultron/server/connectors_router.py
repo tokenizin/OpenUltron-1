@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Dict, Optional
@@ -24,6 +25,23 @@ else:
         Request = Any  # type: ignore[assignment,misc]
 
 logger = logging.getLogger(__name__)
+
+
+def _public_base_url(request: Any) -> str:
+    """Base URL used to build OAuth redirect URIs.
+
+    Behind ``ultron-gate`` the request's own host is the internal ``ultron:8000``,
+    which Google rejects (``invalid_request``). ``ULTRON_PUBLIC_URL`` names the
+    address people actually open (https, or loopback for local use); otherwise
+    fall back to the request's host as before.
+    """
+    configured = os.environ.get("ULTRON_PUBLIC_URL", "").strip().rstrip("/")
+    if configured.startswith(
+        ("https://", "http://localhost", "http://127.0.0.1", "http://[::1]")
+    ):
+        return configured
+    return str(request.base_url).rstrip("/")
+
 
 # Module-level cache of connector instances (keyed by connector_id).
 _instances: Dict[str, Any] = {}
@@ -771,7 +789,7 @@ def create_connectors_router():
 
         client_id, _ = creds
         # Build callback URL pointing to our own server
-        base_url = str(request.base_url).rstrip("/")
+        base_url = _public_base_url(request)
         callback_url = f"{base_url}/v1/connectors/{connector_id}/oauth/callback"
 
         params = {
@@ -836,7 +854,7 @@ def create_connectors_router():
             raise HTTPException(400, "No client credentials configured")
 
         client_id, client_secret = creds
-        base_url = str(request.base_url).rstrip("/")
+        base_url = _public_base_url(request)
         redirect_uri = f"{base_url}/v1/connectors/{connector_id}/oauth/callback"
 
         try:
