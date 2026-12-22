@@ -30,6 +30,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
+from ultron.server.cloud_router import _int_env
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
 logger = logging.getLogger(__name__)
@@ -86,8 +87,13 @@ def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
     base, key_name, default = PROVIDERS[name]
     base = os.environ.get("ULTRON_API_BASE", base).rstrip("/")
     key = os.environ.get(key_name) or _load_keys().get(key_name, "")
-    if model == CLOUD_MODEL:  # OmniRoute's combo name means nothing to a provider
+    if model in (
+        CLOUD_MODEL,
+        "ultron-free",
+    ):  # OmniRoute's combo name means nothing to a provider
         model = default
+    elif name == "nvidia" and model.startswith("nvidia/") and model.count("/") >= 2:
+        model = model.removeprefix("nvidia/")
     return f"{base}/chat/completions", {"Authorization": f"Bearer {key}"}, model
 
 
@@ -105,14 +111,17 @@ _YES_AND = re.compile(
     r"^\s*(yes|yeah|yep|ok(ay)?|sure|go ahead|haan?)\b[\s,.!]*(.*)$", re.I
 )
 _YES_FILLER = set("the it that this please now app ultron sir and".split())
-_UNSURE = set("no not don dont cancel stop wait but instead keep".split())
+_UNSURE = set(
+    "no not don dont cancel stop wait but instead keep nahi mat nao nein nicht non".split()
+)
 
 
 def _restates(said: str, question: str) -> bool:
     """A yes that only repeats the pending action ("yes, close the calculator"):
     every other word is in the question Ultron asked, and none takes it back."""
     m = _YES_AND.match(said)
-    if not m:
+    # Only a-z is compared below, so "yes नहीं" or "ok, não" would lose its no.
+    if not m or not m[3].isascii():
         return False
     words = set(re.findall(r"[a-z]+", m[3].lower())) - _YES_FILLER
     asked = re.findall(r"[a-z]+", question.lower())
@@ -135,10 +144,52 @@ PENDING_SECONDS = 120  # a question left unanswered this long is dropped
 _DRAFTS: dict[str, dict[str, Any]] = {}
 
 
-def _confirm_pending() -> bool:
-    """Is some send/post/PC action waiting for a yes right now?"""
+def _confirm_pending(conv: str | None = None) -> bool:
+    """Is a send/post/PC action waiting for a yes in `conv` (any conversation if None)?"""
     now = time.time()
-    return any(now - d.get("ts", now) <= PENDING_SECONDS for d in _DRAFTS.values())
+    drafts = (
+        _DRAFTS.values() if conv is None else [_DRAFTS[conv]] if conv in _DRAFTS else []
+    )
+    return any(now - d.get("ts", now) <= PENDING_SECONDS for d in drafts)
+
+
+OWNER_FRESH_SECONDS = 15  # how long a judged owner match vouches for the answer
+# conversation id -> (ts of the pending draft it vouches for, when the owner was heard)
+_OWNER_MATCH: dict[str, tuple[Any, float]] = {}
+_UNVERIFIED = (
+    " I couldn't confirm that was your voice, so I haven't done it."
+    " Say it again a little longer, or type it."
+)
+
+
+def _unverified_spoken_reply(
+    conv: str, spoken: bool, messages: list[dict[str, Any]]
+) -> bool:
+    """A spoken answer that would run this conversation's pending action, with no
+    owner voice match for that same action just before it: the client skipped the
+    check, timed out or failed open. The window only advises; this is what stops
+    that answer running the action (#81). Declining always goes through."""
+    draft = _DRAFTS.get(conv)
+    if not spoken or not draft or time.time() - draft.get("ts", 0) > PENDING_SECONDS:
+        return False
+    from ultron import voice_id
+
+    last = next(
+        (
+            str(m.get("content") or "")
+            for m in reversed(messages)
+            if m.get("role") == "user"
+        ),
+        "",
+    )
+    # Only what _approved would act on: a yes, or a yes restating a PC action.
+    runs = _YES.match(last) or (
+        draft.get("kind") == "pc" and _restates(last, draft.get("say", ""))
+    )
+    if not voice_id.active() or not runs:
+        return False
+    ts, at = _OWNER_MATCH.pop(conv, (None, 0.0))  # one match vouches for one answer
+    return ts != draft.get("ts") or time.time() - at > OWNER_FRESH_SECONDS
 
 
 _FINAL: dict[str, str] = {}  # conversation id -> private local answer to show as-is
@@ -534,27 +585,90 @@ def persona(text: str) -> str:
 # The model that answered last and how fast (first word), for the HUD's System card.
 _BRAIN: dict[str, Any] = {"model": "", "ms": 0}
 _STARTED = time.time()
+# Skip repeated connect waits on a dead local OmniRoute port for a short window.
+_OMNIROUTE_DOWN_UNTIL = 0.0
+
+
+def _local_payload(messages: list[dict[str, Any]], *, stream: bool) -> dict[str, Any]:
+    return {
+        "model": LOCAL_MODEL,
+        "messages": [
+            {"role": m["role"], "content": m.get("content") or ""}
+            for m in messages
+            if m.get("role") != "tool"
+        ],
+        "stream": stream,
+        # Qwen3.5 spends 20-30s thinking silently on CPU unless think=False;
+        # native /api/chat also honors num_ctx and num_predict.
+        "think": False,
+        "options": {
+            "num_ctx": _int_env("ULTRON_NUM_CTX", 8192),
+            # Cap at 300 tokens (down from cloud max_tokens=700) to bound CPU
+            # decode latency on qwen3.5:2b; ULTRON_LOCAL_MAX_TOKENS overrides.
+            "num_predict": _int_env("ULTRON_LOCAL_MAX_TOKENS", 300),
+        },
+    }
+
+
+def _skip_dead_omniroute(url: str, headers: dict[str, str]) -> bool:
+    return (
+        not headers
+        and url == f"{OMNIROUTE}/v1/chat/completions"
+        and time.monotonic() < _OMNIROUTE_DOWN_UNTIL
+    )
 
 
 def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
     t = time.time()
     r = httpx.post(
-        f"{LOCAL_URL}/v1/chat/completions",
-        json={
-            "model": LOCAL_MODEL,
-            "messages": [m for m in messages if m.get("role") != "tool"],
-            "max_tokens": 700,
-        },
-        timeout=120,
+        f"{LOCAL_URL}/api/chat",
+        json=_local_payload(messages, stream=False),
+        timeout=httpx.Timeout(120, connect=2.0),
     )
     r.raise_for_status()
     _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
-    return r.json()["choices"][0]["message"]
+    content = (r.json().get("message") or {}).get("content") or ""
+    return {"role": "assistant", "content": content}
+
+
+def _local_stream(messages: list[dict[str, Any]]):
+    """Stream tokens from Ollama's native /api/chat so speech starts fast."""
+    content, t = "", time.time()
+    marked = False
+    with httpx.stream(
+        "POST",
+        f"{LOCAL_URL}/api/chat",
+        json=_local_payload(messages, stream=True),
+        timeout=httpx.Timeout(120, connect=2.0, read=60),
+    ) as r:
+        r.raise_for_status()
+        for line in r.iter_lines():
+            if not line.strip():
+                continue
+            try:
+                chunk = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            delta = (chunk.get("message") or {}).get("content") or ""
+            if delta:
+                if not marked:
+                    _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
+                    marked = True
+                content += delta
+                yield delta
+            if chunk.get("done"):
+                break
+    if not marked:
+        _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
+    return {"role": "assistant", "content": content}
 
 
 def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
     """One non-streamed completion: cloud combo first, local model as backup."""
+    global _OMNIROUTE_DOWN_UNTIL
     url, headers, model = _endpoint(CLOUD_MODEL)
+    if _skip_dead_omniroute(url, headers):
+        return _local(messages)
     body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": 700}
     if not headers:  # OmniRoute; providers differ on reasoning_effort, so only there
         body["reasoning_effort"] = "none"
@@ -562,12 +676,22 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
         body["tools"] = _tools()
     try:
         t = time.time()
-        r = httpx.post(url, json=body, headers=headers, timeout=60)
+        r = httpx.post(
+            url, json=body, headers=headers, timeout=httpx.Timeout(60, connect=2.0)
+        )
         r.raise_for_status()
+        if not headers and url == f"{OMNIROUTE}/v1/chat/completions":
+            _OMNIROUTE_DOWN_UNTIL = 0.0
         data = r.json()
         _BRAIN.update(model=data.get("model", ""), ms=int((time.time() - t) * 1000))
         return data["choices"][0]["message"]
     except Exception as exc:
+        if (
+            not headers
+            and url == f"{OMNIROUTE}/v1/chat/completions"
+            and isinstance(exc, httpx.ConnectError)
+        ):
+            _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
         logger.warning(
             "Cloud brain failed (%s); using local %s without tools", exc, LOCAL_MODEL
         )
@@ -582,7 +706,10 @@ def _chat_stream(  # -> Generator[str, None, dict]
 ):
     """Streamed completion with tools: yields text deltas, returns the full
     message (content + tool_calls). The combo, then the local model, if it fails first."""
+    global _OMNIROUTE_DOWN_UNTIL
     url, headers, model_id = _endpoint(model)
+    if _skip_dead_omniroute(url, headers):
+        return (yield from _local_stream(messages))
     body = {
         "model": model_id,
         "messages": messages,
@@ -596,7 +723,8 @@ def _chat_stream(  # -> Generator[str, None, dict]
     }
     if headers:  # a provider directly: some reject reasoning_effort
         body.pop("reasoning_effort")
-        if "api.openai.com" in url:  # OpenAI's GPT-6 models refuse a temperature
+        # OpenAI's GPT-6 and Claude's new models refuse a temperature
+        if "api.openai.com" in url or "api.anthropic.com" in url:
             body.pop("temperature")
     content, calls, t = "", {}, time.time()
     try:
@@ -605,9 +733,12 @@ def _chat_stream(  # -> Generator[str, None, dict]
             url,
             json=body,
             headers=headers,
-            timeout=httpx.Timeout(60, read=20),  # a stalled model hands over sooner
+            # a stalled or down model server hands over sooner
+            timeout=httpx.Timeout(60, connect=2.0, read=20),
         ) as r:
             r.raise_for_status()
+            if not headers and url == f"{OMNIROUTE}/v1/chat/completions":
+                _OMNIROUTE_DOWN_UNTIL = 0.0
             for line in r.iter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -649,15 +780,18 @@ def _chat_stream(  # -> Generator[str, None, dict]
         if model != CLOUD_MODEL:
             logger.warning("Brain %s failed (%s); using %s", model, exc, CLOUD_MODEL)
             return (yield from _chat_stream(messages, own_browser, CLOUD_MODEL, effort))
+        if (
+            not headers
+            and url == f"{OMNIROUTE}/v1/chat/completions"
+            and isinstance(exc, httpx.ConnectError)
+        ):
+            _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
         logger.warning(
             "Cloud brain stream failed (%s); using local %s without tools",
             exc,
             LOCAL_MODEL,
         )
-        msg = _local(messages)
-        if msg.get("content"):
-            yield msg["content"]
-        return msg
+        return (yield from _local_stream(messages))
     return {
         "role": "assistant",
         "content": content,
@@ -1797,6 +1931,8 @@ class _ReplyRequest(BaseModel):
     events: bool = False
     # Vision mode: one webcam frame (JPEG data URL) to answer about. Never stored.
     image: str | None = Field(None, max_length=3_000_000)
+    # Heard rather than typed: answering a pending action then needs a voice match.
+    spoken: bool = False
 
 
 # A status frame in the reply stream: ASCII record separator, one JSON line.
@@ -1870,6 +2006,8 @@ def ultron_apps(request: Request, day: str = "today") -> dict[str, Any]:
 @ultron_router.post("/v1/ultron/reply")
 def ultron_reply(req: _ReplyRequest, request: Request) -> dict[str, Any]:
     _check(request, json_body=True)
+    if _unverified_spoken_reply(req.conversation_id, req.spoken, req.messages):
+        return {"text": _UNVERIFIED.strip(), "draft_pending": True}
     text, pending = reply(req.conversation_id, req.messages)
     from ultron.server import assistant_tools
 
@@ -1890,6 +2028,9 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
         from ultron.server import assistant_tools
 
         said = ""  # each sentence is remembered as soon as it's complete
+        if _unverified_spoken_reply(req.conversation_id, req.spoken, req.messages):
+            yield _UNVERIFIED
+            return
         try:
             messages = req.messages
             from ultron.server import vision_mode
@@ -2104,7 +2245,9 @@ async def ultron_voice_learn(request: Request) -> dict[str, Any]:
 
 
 @ultron_router.post("/v1/ultron/voice/check")
-async def ultron_voice_check(request: Request, rate: int = 16000) -> dict[str, Any]:
+async def ultron_voice_check(
+    request: Request, rate: int = 16000, conv: str | None = None
+) -> dict[str, Any]:
     """Is this the owner talking? Body: raw 16-bit mono PCM at `rate` Hz (no decoding,
     so it's fast: the window checks each sentence its browser ears heard)."""
     _check(request)
@@ -2153,7 +2296,7 @@ async def ultron_voice_check(request: Request, rate: int = 16000) -> dict[str, A
     except Exception:  # a broken model must never make Ultron deaf
         logger.warning("Voice check failed", exc_info=True)
         score = None
-    if score is None and _confirm_pending():
+    if score is None and _confirm_pending(conv):
         # A short "yes" can't be told apart from someone else's, and right now a yes
         # sends, posts or runs something: only a voice we could judge may answer (#81).
         logger.info(
@@ -2162,6 +2305,8 @@ async def ultron_voice_check(request: Request, rate: int = 16000) -> dict[str, A
         )
         return {"owner": False, "score": None, "too_short": True}
     owner = score is None or score >= voice_id.THRESHOLD
+    if score is not None and owner and conv in _DRAFTS:
+        _OWNER_MATCH[conv] = (_DRAFTS[conv].get("ts"), time.time())
     logger.info(
         "Voice check %.1f s: score %s, owner %s", len(clip) / voice_id.SR, score, owner
     )
@@ -2242,6 +2387,54 @@ def ultron_phone_pair(request: Request) -> dict[str, Any]:
     from ultron import phone_link
 
     return {"paired": True, "key": phone_link.pair(), "address": _tailnet_address()}
+
+
+@ultron_router.get("/v1/ultron/phone/keys")
+def ultron_phone_keys(
+    request: Request, response: Response, paid: bool = False
+) -> dict[str, Any]:
+    """The PC's AI keys, so its paired phone also works away from the PC.
+
+    Only for a request carrying the pairing key, even from this PC, and only the
+    brain's keys: mail, Telegram and calendar secrets in the same file never leave.
+    Paid keys (Claude, OpenAI, custom provider) stay on the PC unless paid=1.
+    """
+    _check(request)
+    from ultron import phone_link
+    from ultron.server.cloud_router import _load_keys
+
+    if not phone_link.verify(request.headers.get(phone_link.HEADER)):
+        raise HTTPException(status_code=403, detail="Only for the paired phone")
+    response.headers["Cache-Control"] = "no-store"
+    saved = _load_keys()
+
+    def key_for(provider_name: str) -> str:
+        env_var = PROVIDERS[provider_name][1]
+        return os.environ.get(env_var) or saved.get(env_var, "")
+
+    free = {"nvidia": "nvidia", "openrouter": "openrouter", "gemini": "google"}
+    paid_names = {"claude": "claude", "openai": "openai"}
+    out: dict[str, Any] = {phone: key_for(name) for name, phone in free.items()}
+    paid_keys = {phone: key_for(name) for name, phone in paid_names.items()}
+    other: dict[str, str] | None = None
+    provider = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
+    if provider in PROVIDERS and provider not in (free | paid_names):
+        url, headers, model = _endpoint(BRAIN_MODEL)
+        key = headers["Authorization"].removeprefix("Bearer ")
+        if url.startswith("https://") and key:  # a server on this PC is no use away
+            other = {
+                "base": url.removesuffix("/chat/completions"),
+                "key": key,
+                "model": model,
+            }
+    out["paid_available"] = [phone for phone, val in paid_keys.items() if val] + (
+        ["other"] if other else []
+    )
+    if paid:
+        out.update(paid_keys)
+        if other:
+            out["other"] = other
+    return out
 
 
 @ultron_router.delete("/v1/ultron/phone")

@@ -106,6 +106,7 @@ Pilot looks at up to 8 screens per request. For a long job it stops and asks; sa
 - 🏠 **Works offline.** No internet? It falls back to a local [Ollama](https://ollama.com) model that runs on a 4 GB GPU.
 - 🆓 **Any brain you like.** Free NVIDIA Nemotron and OpenRouter models by default, or your own key for Gemini, OpenAI, Claude, GLM, DeepSeek or any OpenAI-compatible service.
 - 📱 **Telegram.** Send a text or a voice note from your phone, get a voice reply back.
+- 📲 **Android app (early).** The HUD on your phone: ask by voice or camera, on its own with free AI keys or offline with Google Gemma, or linked to your PC by QR code. [Build it yourself](android/README.md); there is no APK to download yet.
 - 🔴 **Looks the part.** A floating orb on your desktop and a full-screen sci-fi HUD. Prefer a face? Say *"humanoid mode"*.
 
 <div align="center">
@@ -268,7 +269,15 @@ GOOGLE_CALENDAR_ICS=
 # Optional tuning
 ULTRON_HOME_CITY=
 OMNIROUTE_LOCAL_FALLBACK=qwen3.5:2b
+
+# Optional: talk to the orb in another language (example: Brazilian Portuguese)
+ULTRON_STT_LANGUAGE=pt
+ULTRON_REPLY_LANGUAGE=Brazilian Portuguese
+ULTRON_VOICE=pt-BR-AntonioNeural
+ULTRON_DESKTOP_STT=small
 ```
+
+`ULTRON_STT_LANGUAGE` is the Whisper language code the orb listens for (default `en`). Use a multilingual Whisper model with it (`small` or `base`, not the default `base.en`). `ULTRON_REPLY_LANGUAGE` makes the orb always answer in that language, and `ULTRON_VOICE` picks a matching Edge neural voice. In the HUD, pick **Settings → Language you speak → Português (Brasil)**.
 
 Then set the model in `~/.openjarvis/config.toml`:
 
@@ -326,6 +335,7 @@ Then open **http://localhost:5173/ultron**.
 | Provider keys "expired" after restart | Set a fixed `STORAGE_ENCRYPTION_KEY` in `~/.omniroute/.env` and re-enter the keys once. |
 | Slow first local reply | Normal: the model loads into memory once (10–20 s), then stays warm. |
 | `ultron gui` won't start after an update | Close any open `ultron chat` window (it locks `ultron.exe`) and run `uv sync` again. |
+| Windows 11 Smart App Control blocks `ultron.exe` (`os error 4551`) | Ultron starts its server and HUD through `python.exe -m ultron.cli` to avoid spawning the unsigned `ultron.exe` launcher. If Windows still blocks a CLI command, run `.venv\Scripts\python.exe -m ultron.cli doctor` instead of `ultron doctor`. |
 | "Pilot mode needs desktop control" | Pilot runs on Windows only, and needs `ULTRON_DISABLE_DESKTOP_CONTROL` unset. |
 
 Logs: `~/.openjarvis/desktop.log` (orb) and `~/.openjarvis/server.log` (server).
