@@ -13,6 +13,7 @@ import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
 import { BUBBLE_BANDS, VoiceBubble, bandsFromSpectrum, synthBands } from '../lib/voiceBubble';
 import { LOCAL_MODEL, migrateLocalModel } from '../lib/localModel';
+import { effectiveOrb, parseForcedOrb, type OrbStyle } from '../lib/orbPreview';
 import { UltronTour, VOICE } from '../components/UltronTour';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -75,7 +76,7 @@ type Settings = {
   sensitivity: number; // 1 (noisy room) .. 5 (quiet room)
   pauseMs: number; // silence that ends your sentence
   bargeIn: boolean; // talking while Ultron speaks interrupts it
-  orb: 'neural' | 'classic' | 'bubble'; // neural = v3 particle orb (WebGL), classic = filament web, bubble = black halftone sphere driven by the voice spectrum
+  orb: OrbStyle; // neural = v3 particle orb (WebGL), classic = filament web, bubble = black halftone sphere driven by the voice spectrum
 };
 
 const DEFAULTS: Settings = {
@@ -124,7 +125,7 @@ async function isOwnerVoice(ring: Ring, from: number, to: number): Promise<Verdi
   return checkOwnerPcm(pcm, ring.rate);
 }
 
-function loadSettings(): Settings {
+export function loadSettings(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem('ultron.settings') || '{}');
     // Ultron -> Ultron: move old saved settings onto Ultron's voice and colour once.
@@ -136,9 +137,9 @@ function loadSettings(): Settings {
     // Saved "Local only" picks named qwen3.5:2b, which the hosted Ollama lacks; move them to the current local model.
     const migratedModel = migrateLocalModel(saved.model);
     if (migratedModel) saved.model = migratedModel;
-    // /ultron?orb=bubble previews a core style without touching the saved setting
-    const forced = new URLSearchParams(window.location.search).get('orb');
-    if (forced === 'neural' || forced === 'classic' || forced === 'bubble') saved.orb = forced;
+    // A ?orb= preview is NOT merged here: it is kept apart from the persisted
+    // settings in the component (parseForcedOrb/effectiveOrb) so saving any
+    // other setting never writes the preview back to localStorage.
     return { ...DEFAULTS, ...saved };
   } catch {
     return DEFAULTS;
@@ -254,6 +255,11 @@ export function UltronPage() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  // ?orb=bubble previews a core style for this visit only. It lives outside
+  // `settings` (never persisted by update()), and is applied where the orb
+  // renders. Picking a Core below explicitly clears the preview.
+  const [forcedOrb, setForcedOrb] = useState<OrbStyle | undefined>(() => parseForcedOrb(window.location.search));
+  const orbStyle = effectiveOrb(settings.orb, forcedOrb);
   const [showSettings, setShowSettings] = useState(false);
   // First run: the setup tour (step VOICE records the owner's voice). null = closed.
   const [tour, setTour] = useState<number | null>(() =>
@@ -1256,10 +1262,12 @@ export function UltronPage() {
   useEffect(() => {
     const canvas = canvasRef.current!;
     // The v3 neural orb needs WebGL2; without it (or if chosen in Settings) the classic web is drawn.
-    const orb = settingsRef.current.orb === 'neural' ? NeuralOrb.create(canvas) : null;
+    // A ?orb= preview overrides the saved style here only; settings.orb stays persisted-untouched.
+    const orbKind = effectiveOrb(settingsRef.current.orb, forcedOrb);
+    const orb = orbKind === 'neural' ? NeuralOrb.create(canvas) : null;
     const g = orb ? null : canvas.getContext('2d');
     const buf = new Float32Array(1024);
-    const bubble = !orb && settingsRef.current.orb === 'bubble' ? new VoiceBubble() : null;
+    const bubble = !orb && orbKind === 'bubble' ? new VoiceBubble() : null;
     const mesh = orb || bubble ? null : makeMesh();
     const spec = new Uint8Array(512); // analyser byte spectrum (fftSize 1024)
     const bands = new Float32Array(BUBBLE_BANDS);
@@ -1391,7 +1399,7 @@ export function UltronPage() {
       cancelAnimationFrame(raf);
       orb?.dispose();
     };
-  }, [finishUtterance, startRecorder, stopRecorder, settings.orb]);
+  }, [finishUtterance, startRecorder, stopRecorder, settings.orb, forcedOrb]);
 
   // ------------------------------------------------------------------- view
   const accent = ACCENTS[settings.accent].c;
@@ -1533,7 +1541,7 @@ export function UltronPage() {
               <g className="jv-spin"><circle cx="200" cy="200" r="132" strokeWidth="4" strokeDasharray="90 740" /></g>
             </svg>
             {/* remounted when the orb style changes: a canvas keeps its first context type */}
-            <canvas key={settings.orb} ref={canvasRef} className="jv-canvas" />
+            <canvas key={orbStyle} ref={canvasRef} className="jv-canvas" />
           </button>
           <div className="jv-status" role="status">
             <span className="jv-dot" />
@@ -1838,7 +1846,13 @@ export function UltronPage() {
 
             <label>
               Core
-              <select value={settings.orb} onChange={(e) => update({ orb: e.target.value as Settings['orb'] })}>
+              <select
+                value={orbStyle}
+                onChange={(e) => {
+                  setForcedOrb(undefined); // an explicit pick replaces the ?orb= preview
+                  update({ orb: e.target.value as Settings['orb'] });
+                }}
+              >
                 <option value="neural">Neural orb (red dust cloud, reacts to every state)</option>
                 <option value="classic">Classic web (lighter, no WebGL)</option>
                 <option value="bubble">Voice bubble (black halftone sphere, moves with your voice's frequencies)</option>

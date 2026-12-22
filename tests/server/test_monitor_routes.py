@@ -25,6 +25,7 @@ pytestmark = pytest.mark.skipif(
 def test_list_recent_sessions_preview():
     with tempfile.TemporaryDirectory() as tmp:
         store = SessionStore(db_path=f"{tmp}/sessions.db")
+        store.get_or_create("bob", "slack")
         store.append_message("bob", "slack", "user", "ping")
         rows = store.list_recent_sessions(limit=10)
         assert len(rows) == 1
@@ -37,6 +38,7 @@ def test_monitor_conversations_endpoint():
     app = FastAPI()
     with tempfile.TemporaryDirectory() as tmp:
         store = SessionStore(db_path=f"{tmp}/sessions.db")
+        store.get_or_create("carol", "discord")
         store.append_message("carol", "discord", "user", "thread me")
         app.state.session_store = store
         app.include_router(monitor_router)
@@ -55,6 +57,7 @@ def test_monitor_thread_endpoint():
     app = FastAPI()
     with tempfile.TemporaryDirectory() as tmp:
         store = SessionStore(db_path=f"{tmp}/sessions.db")
+        store.get_or_create("dan", "email")
         store.append_message("dan", "email", "user", "one")
         store.append_message("dan", "email", "assistant", "two")
         app.state.session_store = store
@@ -66,3 +69,21 @@ def test_monitor_thread_endpoint():
         assert len(messages) == 2
         assert messages[0]["role"] == "user"
         assert messages[1]["content"] == "two"
+
+
+def test_monitor_thread_unknown_sender_is_empty_and_creates_no_session():
+    app = FastAPI()
+    with tempfile.TemporaryDirectory() as tmp:
+        store = SessionStore(db_path=f"{tmp}/sessions.db")
+        app.state.session_store = store
+        app.include_router(monitor_router)
+        client = TestClient(app)
+        res = client.get("/v1/ultron/monitor/conversations/email/nobody")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["channel"] == "email"
+        assert body["sender_id"] == "nobody"
+        assert body["messages"] == []
+        # Reading an unknown sender must not create a session row.
+        assert store.get_session("nobody", "email") is None
+        assert store.list_recent_sessions(limit=10) == []

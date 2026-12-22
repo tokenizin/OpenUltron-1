@@ -82,9 +82,14 @@ async def monitor_conversation_thread(
     channel: str,
     sender: str,
 ) -> Dict[str, Any]:
+    """Return one conversation thread, read-only.
+
+    An unknown sender/channel returns HTTP 200 with an empty message
+    list, and reading it creates no session row.
+    """
     store = _session_store(request)
-    session = await asyncio.to_thread(store.get_or_create, sender, channel)
-    history = session.get("conversation_history") or []
+    session = await asyncio.to_thread(store.get_session, sender, channel)
+    history = (session or {}).get("conversation_history") or []
     messages = [
         {
             "role": item.get("role", "unknown"),

@@ -77,30 +77,43 @@ class SessionStore:
     # ------------------------------------------------------------------
 
     @_db_locked
-    def get_or_create(self, sender_id: str, channel_type: str) -> Dict[str, Any]:
+    def get_session(
+        self, sender_id: str, channel_type: str
+    ) -> Optional[Dict[str, Any]]:
+        """Return the session for a sender/channel, or None if none exists.
+
+        Read-only: unlike get_or_create this never inserts a row.
+        """
         row = self._db.execute(
             "SELECT * FROM channel_sessions WHERE sender_id = ? AND channel_type = ?",
             (sender_id, channel_type),
         ).fetchone()
         if row is None:
-            self._db.execute(
-                "INSERT INTO channel_sessions (sender_id, channel_type) VALUES (?, ?)",
-                (sender_id, channel_type),
-            )
-            self._db.commit()
-            return {
-                "sender_id": sender_id,
-                "channel_type": channel_type,
-                "conversation_history": [],
-                "preferred_notification_channel": None,
-                "pending_response": None,
-            }
+            return None
         return {
             "sender_id": row["sender_id"],
             "channel_type": row["channel_type"],
             "conversation_history": json.loads(row["conversation_history"]),
             "preferred_notification_channel": row["preferred_notification_channel"],
             "pending_response": row["pending_response"],
+        }
+
+    @_db_locked
+    def get_or_create(self, sender_id: str, channel_type: str) -> Dict[str, Any]:
+        session = self.get_session(sender_id, channel_type)
+        if session is not None:
+            return session
+        self._db.execute(
+            "INSERT INTO channel_sessions (sender_id, channel_type) VALUES (?, ?)",
+            (sender_id, channel_type),
+        )
+        self._db.commit()
+        return {
+            "sender_id": sender_id,
+            "channel_type": channel_type,
+            "conversation_history": [],
+            "preferred_notification_channel": None,
+            "pending_response": None,
         }
 
     @_db_locked

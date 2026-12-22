@@ -67,7 +67,8 @@ class TestModelPull:
         resp = client.post("/v1/models/pull", json={"model": "foo"})
         assert resp.status_code == 501
 
-    def test_pull_success(self):
+    def test_pull_success(self, monkeypatch):
+        monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
         engine = _make_ollama_engine()
         client = TestClient(_app(engine, engine_name="ollama"))
 
@@ -88,6 +89,7 @@ class TestModelPull:
         instance.post.assert_awaited_once_with(
             "/api/pull",
             json={"name": "qwen3.5:4b", "stream": False},
+            headers={},
         )
 
     def test_pull_ollama_unreachable(self):
@@ -117,7 +119,8 @@ class TestModelDelete:
         resp = client.delete("/v1/models/test-model")
         assert resp.status_code == 501
 
-    def test_delete_success(self):
+    def test_delete_success(self, monkeypatch):
+        monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
         engine = _make_ollama_engine()
         client = TestClient(_app(engine, engine_name="ollama"))
 
@@ -139,6 +142,7 @@ class TestModelDelete:
             "DELETE",
             "/api/delete",
             json={"name": "qwen3:0.6b"},
+            headers={},
         )
 
 
