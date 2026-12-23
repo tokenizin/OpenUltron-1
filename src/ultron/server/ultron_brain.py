@@ -480,6 +480,8 @@ _GUARD_CORE_TOOLS = (
     "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
     "Google Calendar (calendar_events, add_calendar_event), morning_brief, read_screen (private, local), "
     "media_control, set_brightness, files (find_files, open_file, move_file), read_clipboard, lock_pc and power. "
+    "When the user wants CodeNomad, NomadWorks, the orchestrator or the product manager to do something, "
+    "call start_agent_session with the task; agent_session_status says how it is going. "
 )
 _GUARD_BUGBOUNTY = (
     "For authorized bug-bounty work you have bugbounty_scope (start/show a session for a program the user is "
@@ -545,6 +547,7 @@ def _modules() -> tuple[Any, ...]:
     from ultron.server import (
         assistant_tools,
         browser_control,
+        codenomad,
         pc_control,
         self_dev,
         sentinel_mode,
@@ -556,6 +559,7 @@ def _modules() -> tuple[Any, ...]:
         assistant_tools,
         sentinel_mode,
         self_dev,
+        codenomad,
     ]
     if desktop_control_enabled():
         from ultron.server import desktop_control
@@ -827,7 +831,7 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
     from ultron import owner_lock
 
     if not owner_lock.allowed(name):
-        return "Owner lock is on: only you can change me. Turn it off in Settings to allow this."
+        return "Owner lock is on: only you can do that. Turn it off in Settings to allow this."
     if (
         name == "self_dev"
         and args.get("action") in ("start", "go", "apply", "note")
@@ -1144,6 +1148,22 @@ def _self_dev_go(m: re.Match[str]) -> tuple[str, dict[str, Any]] | None:
     return ("self_dev", {"action": "go"}) if self_dev.waiting() else None
 
 
+_PMA = r"(product manager|orchestrator)( agent)?"
+_IN_CODENOMAD = r"( (in|on|with|from) (code ?no ?mad|nomad ?works))?"
+
+
+def _start_pma(m: re.Match[str]) -> tuple[str, dict[str, Any]] | str:
+    if task := (m["task"] or "").strip():
+        return ("start_agent_session", {"task": task})
+    return "What should the product manager do?"
+
+
+def _pma_status(m: re.Match[str]) -> tuple[str, dict[str, Any]] | None:
+    from ultron.server import codenomad
+
+    return ("agent_session_status", {}) if codenomad._jobs else None
+
+
 _VOICE_SETUP = {"at": 0.0}  # the Ultron window opens its voice setup when this moves
 
 
@@ -1180,6 +1200,34 @@ def _pilot(on: bool) -> str:
 
 
 _INSTANT: list[tuple[re.Pattern[str], Any]] = [
+    (
+        # "start a product manager session in CodeNomad to review the README",
+        # "ask the orchestrator to plan the release". Before "start <app>" below.
+        re.compile(
+            r"((start|open|launch|create|begin|run)( up)?( an?| the| my)?( new)?"
+            r"( code ?no ?mad| nomad ?works)? "
+            + _PMA
+            + r"( session)?"
+            + _IN_CODENOMAD
+            + r"|(ask|tell|have|get)( the| my)?( code ?no ?mad| nomad ?works)? "
+            + _PMA
+            + _IN_CODENOMAD
+            + r")"
+            r"((,? (to|and)|[,:]) (?P<task>.+))?",
+            re.I | re.S,
+        ),
+        _start_pma,
+    ),
+    (
+        # "how is the product manager doing?", "is the orchestrator done?"
+        re.compile(
+            r"(?=.*\b(status|progress|doing|going|done|finished|ready|results?|answer|say)\b)"
+            r"(how|what|what'?s|is|did|has|status|progress|any|show|check|tell)\b"
+            r".{0,40}\b(product manager|orchestrator)\b.{0,40}",
+            re.I,
+        ),
+        _pma_status,
+    ),
     (
         re.compile(
             r"(please )?(exit|close|stop|end|leave|turn off|switch off|quit) "
@@ -1466,6 +1514,8 @@ def _instant(conv: str, said: str) -> str | None:
             ):
                 return None
         result = _run_tool(conv, name, args, said)
+        if conv in _DRAFTS:  # needs a yes: ask it, not "prepared but not done"
+            return _announce(_DRAFTS[conv])
         if name == "desktop_keys" and result.startswith("Pressed"):
             return "Done."  # not the whole window title, out loud
         return _FINAL.pop(conv, result)  # read_screen's private answer

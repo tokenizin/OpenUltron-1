@@ -277,6 +277,12 @@ ULTRON_STT_LANGUAGE=pt
 ULTRON_REPLY_LANGUAGE=Brazilian Portuguese
 ULTRON_VOICE=pt-BR-AntonioNeural
 ULTRON_DESKTOP_STT=small
+
+# Optional: let Ultron start the product manager agent in CodeNomad by voice.
+# The key needs the scopes session:create and session:read, and only product_manager.
+CODENOMAD_AGENT_KEY=
+# CODENOMAD_URL=http://127.0.0.1:9940
+# CODENOMAD_WORKSPACE=/path/to/a/project/open/in/CodeNomad
 ```
 
 `ULTRON_STT_LANGUAGE` is the Whisper language code the orb listens for (default `en`). Use a multilingual Whisper model with it (`small` or `base`, not the default `base.en`). `ULTRON_REPLY_LANGUAGE` makes the orb always answer in that language, and `ULTRON_VOICE` picks a matching Edge neural voice. In the HUD, pick **Settings → Language you speak → Português (Brasil)**.
