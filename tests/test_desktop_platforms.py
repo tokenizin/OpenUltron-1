@@ -35,14 +35,20 @@ def test_finds_omniroute_and_adds_the_right_folders(monkeypatch, tmp_path, syste
 
 @pytest.mark.parametrize("installed", [True, False])
 def test_starts_omniroute_only_when_installed(monkeypatch, tmp_path, installed):
+    class Stop(Exception):
+        """Ends the start here; the rest of it is tested elsewhere."""
+
+    def stop():
+        raise Stop
+
     started = []
     monkeypatch.setattr(d, "HOME_DIR", tmp_path)
     monkeypatch.setattr(d, "_uses_local_omniroute", lambda: True)
     monkeypatch.setattr(d, "_port_open", lambda _p: False)
     monkeypatch.setattr(d, "_find_omniroute", lambda: "omni" if installed else None)
     monkeypatch.setattr(d.subprocess, "Popen", lambda cmd, **_k: started.append(cmd))
-    monkeypatch.setattr(d, "_api_port", lambda: (_ for _ in ()).throw(StopIteration))
-    with pytest.raises(StopIteration):  # the rest of the start is tested elsewhere
+    monkeypatch.setattr(d, "_api_port", stop)
+    with pytest.raises(Stop):
         d.ensure_services()
     assert started == ([["omni", "--no-open"]] if installed else [])
     d._CHILDREN.clear()
