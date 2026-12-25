@@ -57,3 +57,26 @@ def test_embed_env_overrides(monkeypatch):
     assert ConnectorEmbedder()._host == "https://remote.example"
     assert ConnectorEmbedder()._model == "nomic-embed-text"
     assert StorageEmbedder()._base_url == "http://localhost:11434"
+
+
+def test_prompted_model_gets_document_and_query_prompts(monkeypatch):
+    """Both embedders send EmbeddingGemma's prompts, and mark the vectors."""
+    from ultron.tools.storage.embeddings import OllamaEmbedder as StorageEmbedder
+
+    model = "embeddinggemma-2:740m"
+    sent: list[str] = []
+    connector = embeddings.OllamaEmbedder(model=model)
+    monkeypatch.setattr(connector, "_request", lambda text: sent.append(text) or b"")
+    connector.embed("Body", title="Plan")
+    connector.embed_query("who?")
+    assert sent == ["title: Plan | text: Body", "task: search result | query: who?"]
+    assert connector.model_version == f"ollama:{model}+prompts"
+
+    sent.clear()
+    storage = StorageEmbedder(model=model)
+    monkeypatch.setattr(
+        storage, "_embed_batch", lambda texts: sent.extend(texts) or [[1.0]]
+    )
+    storage.embed(["Body"])
+    storage.embed_queries(["who?"])
+    assert sent == ["title: none | text: Body", "task: search result | query: who?"]

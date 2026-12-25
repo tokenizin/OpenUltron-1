@@ -694,7 +694,7 @@ class DenseMemory(MemoryBackend):
             return []
 
         emb = self._get_embedder()
-        q_vec = emb.embed([query])  # shape (1, dim), normalized
+        q_vec = emb.embed_queries([query])  # shape (1, dim), normalized
         # Compute against the bounded physical matrix, then mask tombstoned
         # scores in-place. Advanced row indexing would copy an O(n * dim)
         # active matrix on every query; compaction keeps the extra dot-product

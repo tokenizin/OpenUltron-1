@@ -46,7 +46,17 @@ both append each exchange to `~/.openjarvis/ultron_history.jsonl`, and the HUD
 opens where you left off. Each line has an id, so a retried upload is stored
 once.
 
+**EmbeddingGemma for search, and a re-embed command.** Set
+`ULTRON_EMBED_MODEL=embeddinggemma-2:740m` and Ultron adds the prompts this model needs
+to documents and questions. After changing the embedding model, run
+`python -m ultron.connectors.reembed` once: a sync only revisits new items, so older
+text would otherwise be found by keyword only. `--dry-run` counts what is left.
+
 ### Fixed
+
+**Vectors from different embedding models no longer mix.** Search compared any stored
+vector of the right size, so two models with the same dimension gave meaningless scores.
+It now uses only vectors from the current model and logs a warning when none match.
 
 - On macOS, "open Chrome" (and any other app) failed with `module 'os' has no
   attribute 'startfile'`. Installed apps are now opened with `open`, and any

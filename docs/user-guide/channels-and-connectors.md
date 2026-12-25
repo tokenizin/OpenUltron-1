@@ -564,3 +564,18 @@ All credentials are saved locally at `~/.openjarvis/connectors/` with file permi
 ├── outlook.json       # Outlook email + app password
 └── dropbox.json       # Dropbox access token
 ```
+
+---
+
+## Changing the embedding model
+
+Synced items are searched by keyword and by meaning. The second needs a vector per chunk, made by the model in
+`ULTRON_EMBED_MODEL` (default `nomic-embed-text`) on the Ollama server in `ULTRON_EMBED_HOST`. Vectors from
+different models cannot be compared, and a sync does not revisit older items, so re-embed after a change:
+
+```bash
+python -m ultron.connectors.reembed --dry-run   # count what is left
+python -m ultron.connectors.reembed             # safe to stop and run again
+```
+
+Until it finishes, items that still have an old vector are found by keyword only.

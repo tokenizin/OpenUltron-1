@@ -103,7 +103,7 @@ class FAISSMemory(MemoryBackend):
             )
             return []
 
-        vec = self._embedder.embed([query])
+        vec = self._embedder.embed_queries([query])
         faiss.normalize_L2(vec)
 
         # Request more results to compensate for deleted docs

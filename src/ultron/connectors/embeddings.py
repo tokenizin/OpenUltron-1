@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, List, Optional
 
 import requests
 
+from ultron.core.embed_prompts import document_text, needs_prompts, query_text
+
 # numpy is imported lazily inside the functions that use it (not at module
 # load). The CLI imports this module eagerly via the deep-research command
 # chain, so a module-level `import numpy` makes a broken/slow numpy on Windows
@@ -75,9 +77,19 @@ class OllamaEmbedder:
     # ------------------------------------------------------------------
 
     @property
+    def model(self) -> str:
+        """The configured Ollama tag."""
+        return self._model
+
+    @property
     def model_version(self) -> str:
-        """Stable identifier persisted alongside each embedding row."""
-        return f"ollama:{self._model}"
+        """Stable identifier persisted alongside each embedding row.
+
+        Prompted models carry a suffix: vectors made with and without the
+        prompts are not comparable, so they must not share an identifier.
+        """
+        suffix = "+prompts" if needs_prompts(self._model) else ""
+        return f"ollama:{self._model}{suffix}"
 
     @property
     def dim(self) -> Optional[int]:
@@ -104,10 +116,24 @@ class OllamaEmbedder:
     # Embedding
     # ------------------------------------------------------------------
 
-    def embed(self, text: str) -> Optional[bytes]:
-        """Embed a single string. Returns float32 bytes or ``None`` on failure."""
+    def embed(self, text: str, *, title: str = "") -> Optional[bytes]:
+        """Embed a document chunk. Returns float32 bytes or ``None`` on failure.
+
+        *title* only reaches models that take one in their prompt. Search
+        queries go through :meth:`embed_query`.
+        """
         if not text or not text.strip():
             return None
+        return self._request(document_text(self._model, text, title))
+
+    def embed_query(self, query: str) -> Optional[bytes]:
+        """Embed a search query. Returns float32 bytes or ``None`` on failure."""
+        if not query or not query.strip():
+            return None
+        return self._request(query_text(self._model, query))
+
+    def _request(self, text: str) -> Optional[bytes]:
+        """Send *text* to Ollama exactly as given."""
         try:
             resp = requests.post(
                 f"{self._host}/api/embeddings",

@@ -99,7 +99,7 @@ class IngestionPipeline:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _embed_chunk(self, content: str) -> tuple[Optional[bytes], str]:
+    def _embed_chunk(self, content: str, title: str) -> tuple[Optional[bytes], str]:
         """Return ``(embedding_bytes, model_version)`` for a chunk.
 
         Returns ``(None, "")`` when no embedder is configured or the embedder
@@ -108,7 +108,7 @@ class IngestionPipeline:
         """
         if self._embedder is None:
             return None, ""
-        emb = self._embedder.embed(content)
+        emb = self._embedder.embed(content, title=title)
         if emb is None:
             return None, ""
         return emb, self._embedder.model_version
@@ -228,7 +228,9 @@ class IngestionPipeline:
                 self._store.delete(doc.doc_id)
 
             for chunk in chunks:
-                embedding_bytes, embedding_version = self._embed_chunk(chunk.content)
+                embedding_bytes, embedding_version = self._embed_chunk(
+                    chunk.content, doc.title
+                )
                 self._store.store(
                     content=chunk.content,
                     source=doc.source,
@@ -283,9 +285,10 @@ class IngestionPipeline:
                         # chunk_index) constraint while still letting them share
                         # a parent doc_id for dedup and blob linkage.
                         att_source_id = f"{source_id}#{att.filename}"
+                        att_title = f"{doc.title} [{att.filename}]"
                         for chunk in att_chunks:
                             embedding_bytes, embedding_version = self._embed_chunk(
-                                chunk.content
+                                chunk.content, att_title
                             )
                             self._store.store(
                                 content=chunk.content,
@@ -293,7 +296,7 @@ class IngestionPipeline:
                                 source_id=att_source_id,
                                 doc_type=doc.doc_type,
                                 doc_id=doc.doc_id,
-                                title=f"{doc.title} [{att.filename}]",
+                                title=att_title,
                                 author=doc.author,
                                 participants=doc.participants,
                                 participants_raw=doc.participants_raw,
