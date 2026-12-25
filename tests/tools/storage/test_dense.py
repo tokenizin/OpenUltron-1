@@ -25,7 +25,7 @@ from ultron.tools.storage.dense import (
     chunk_markdown,
     dedupe_chunks,
 )
-from ultron.tools.storage.embeddings import OllamaEmbedder
+from ultron.tools.storage.embeddings import Embedder, OllamaEmbedder
 
 _FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "docs"
 _EMBED_MODEL = "nomic-embed-text"
@@ -225,7 +225,10 @@ def _mk(content: str, source: str) -> MdChunk:
     return MdChunk(content=f"Header\n\n{content}", source=source, breadcrumb="Header")
 
 
-class _FakeEmbedder:
+class _FakeEmbedder(Embedder):
+    def dim(self):
+        return 3
+
     def embed(self, texts):
         import numpy as np
 

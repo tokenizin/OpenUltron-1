@@ -16,7 +16,7 @@ import click
 from rich.console import Console
 from rich.table import Table
 
-from ultron.connectors.embeddings import default_embedder
+from ultron.connectors.embeddings import OllamaEmbedder, default_embedder
 from ultron.connectors.pipeline import IngestionPipeline
 from ultron.connectors.store import KnowledgeStore
 from ultron.connectors.sync_engine import SyncEngine
@@ -428,7 +428,7 @@ def deep_research_setup(obsidian_vault: Optional[str], skip_chat: bool) -> None:
     if embedder is None:
         console.print(
             "[yellow]No embedding model reachable — indexing lexical-only "
-            "(BM25). Run `ollama pull nomic-embed-text` and re-run to enable "
+            f"(BM25). Run `ollama pull {OllamaEmbedder().model}` and re-run to enable "
             "hybrid search.[/yellow]"
         )
 

@@ -411,7 +411,7 @@ class HybridSearch:
             return []
         import numpy as np
 
-        q_blob = self._embedder.embed(query)
+        q_blob = self._embedder.embed_query(query)
         q_vec = decode_embedding(q_blob)
         if q_vec is None or q_vec.size == 0:
             return []
@@ -423,10 +423,17 @@ class HybridSearch:
         sql = f"""
             SELECT id, embedding
             FROM knowledge_chunks
-            WHERE embedding IS NOT NULL AND {filter_sql}
+            WHERE embedding IS NOT NULL AND embedding_model_version = ?
+              AND {filter_sql}
         """
-        rows = self._store._conn.execute(sql, filter_params).fetchall()
+        # Only vectors from the query's own model are comparable. Matching on
+        # size is not enough: different models can share a dimension.
+        model_version = self._embedder.model_version
+        rows = self._store._conn.execute(
+            sql, [model_version, *filter_params]
+        ).fetchall()
         if not rows:
+            self._warn_if_outdated(model_version)
             return []
 
         ids: List[str] = []
@@ -452,6 +459,23 @@ class HybridSearch:
         else:
             top_idx = np.argsort(-scores)
         return [(ids[int(i)], float(scores[int(i)])) for i in top_idx]
+
+    def _warn_if_outdated(self, model_version: str) -> None:
+        """Say so when every stored vector comes from another embedding model."""
+        versions = {
+            row[0]
+            for row in self._store._conn.execute(
+                "SELECT DISTINCT embedding_model_version FROM knowledge_chunks "
+                "WHERE embedding IS NOT NULL AND deleted_at IS NULL"
+            )
+        }
+        if versions and model_version not in versions:
+            logger.warning(
+                "hybrid_search: stored vectors come from %s, not %s; using "
+                "keywords only. Run `python -m ultron.connectors.reembed`.",
+                ", ".join(sorted(v or "an unknown model" for v in versions)),
+                model_version,
+            )
 
     # ------------------------------------------------------------------
     # Fusion

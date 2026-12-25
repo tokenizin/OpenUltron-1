@@ -408,11 +408,13 @@ class _StubEmbedder:
 
     def __init__(self) -> None:
         self.calls = 0
+        self.titles: list[str] = []
 
-    def embed(self, text: str):  # type: ignore[no-untyped-def]
+    def embed(self, text: str, *, title: str = ""):  # type: ignore[no-untyped-def]
         import numpy as _np
 
         self.calls += 1
+        self.titles.append(title)
         # Map content to a stable 4-d float32 vector for assertion convenience.
         h = abs(hash(text)) % 10_000
         return _np.asarray([h, h + 1, h + 2, h + 3], dtype=_np.float32).tobytes()
@@ -438,6 +440,7 @@ def test_pipeline_populates_embedding_when_embedder_provided(
     assert arr.shape == (4,)
     assert version == "stub:test-embedder"
     assert embedder.calls == 1
+    assert embedder.titles == [_make_doc(doc_id="doc:emb:1").title]
 
 
 def test_pipeline_skips_embedding_when_no_embedder(

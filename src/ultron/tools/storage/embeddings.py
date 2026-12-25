@@ -6,6 +6,8 @@ import concurrent.futures
 from abc import ABC, abstractmethod
 from typing import Any, List, Optional
 
+from ultron.core.embed_prompts import document_text, query_text
+
 
 class Embedder(ABC):
     """Base class for text embedding models.
@@ -15,7 +17,11 @@ class Embedder(ABC):
 
     @abstractmethod
     def embed(self, texts: list[str]) -> Any:
-        """Embed *texts* and return a numpy array of shape (n, dim)."""
+        """Embed document *texts* and return a numpy array of shape (n, dim)."""
+
+    def embed_queries(self, queries: list[str]) -> Any:
+        """Embed search *queries*; same as :meth:`embed` unless a model differs."""
+        return self.embed(queries)
 
     @abstractmethod
     def dim(self) -> int:
@@ -127,11 +133,19 @@ class OllamaEmbedder(Embedder):
         return embeddings
 
     def embed(self, texts: list[str]) -> Any:
-        """Return a numpy array of shape ``(len(texts), dim)``.
+        """Embed documents into a numpy array of shape ``(len(texts), dim)``.
 
         Float32, L2-normalized per row so callers can use dot-product
         as cosine similarity. Empty input → shape ``(0, dim)``.
         """
+        return self._embed_all([document_text(self._model, t) for t in texts])
+
+    def embed_queries(self, queries: list[str]) -> Any:
+        """Embed search queries; same shape and normalization as :meth:`embed`."""
+        return self._embed_all([query_text(self._model, q) for q in queries])
+
+    def _embed_all(self, texts: list[str]) -> Any:
+        """Send *texts* to Ollama exactly as given and stack the vectors."""
         import numpy as np
 
         if not texts:

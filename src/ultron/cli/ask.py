@@ -127,7 +127,8 @@ def _run_research(
     if not embedder_available:
         console.print(
             "[yellow]Ollama embedder unavailable — falling back to BM25-only "
-            "retrieval. Run `ollama pull nomic-embed-text` for hybrid scoring.[/yellow]"
+            f"retrieval. Run `ollama pull {embedder.model}` for hybrid "
+            "scoring.[/yellow]"
         )
         embedder = None
 
