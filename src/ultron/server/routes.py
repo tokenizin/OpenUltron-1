@@ -1515,7 +1515,9 @@ async def server_info(request: Request):
 async def health(request: Request):
     """Health check endpoint."""
     engine = request.app.state.engine
-    healthy = engine.health()
+    # The probe is a blocking network call; on the event loop a slow model server
+    # would stall every other request until it answers or times out.
+    healthy = await asyncio.to_thread(engine.health)
     if not healthy:
         raise HTTPException(status_code=503, detail="Engine unhealthy")
     return {"status": "ok"}
