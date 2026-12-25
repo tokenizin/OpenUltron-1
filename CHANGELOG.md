@@ -54,6 +54,10 @@ text would otherwise be found by keyword only. `--dry-run` counts what is left.
 
 ### Fixed
 
+**A slow model server no longer freezes Ultron.** The `/health` check waited for the
+model server on the main loop, so every other request waited with it and container
+health checks could time out. It now waits in the background.
+
 **Vectors from different embedding models no longer mix.** Search compared any stored
 vector of the right size, so two models with the same dimension gave meaningless scores.
 It now uses only vectors from the current model and logs a warning when none match.
