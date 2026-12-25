@@ -1,4 +1,7 @@
-"""OAuth redirect URIs honour ULTRON_PUBLIC_URL (behind ultron-gate the request host is ultron:8000)."""
+"""OAuth redirect URIs honour ULTRON_PUBLIC_URL.
+
+Behind ultron-gate the request host is ultron:8000.
+"""
 
 from __future__ import annotations
 
@@ -23,7 +26,9 @@ def test_public_url_wins(monkeypatch):
     assert _public_base_url(REQ) == "https://ultron.tokenizin.com"
 
 
-@pytest.mark.parametrize("bad", ["http://ultron.tokenizin.com", "ftp://x", "ultron", ""])
+@pytest.mark.parametrize(
+    "bad", ["http://ultron.tokenizin.com", "ftp://x", "ultron", ""]
+)
 def test_insecure_or_malformed_value_is_ignored(monkeypatch, bad):
     monkeypatch.setenv("ULTRON_PUBLIC_URL", bad)
     assert _public_base_url(REQ) == "http://ultron:8000"

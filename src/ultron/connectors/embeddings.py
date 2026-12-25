@@ -54,9 +54,12 @@ class OllamaEmbedder:
         host: Optional[str] = None,
         timeout: float = 30.0,
     ) -> None:
-        # ULTRON_EMBED_MODEL / ULTRON_EMBED_HOST override the defaults for every connector
-        # (so one embedder, e.g. bge-m3 on the host Ollama, serves memory and connectors alike).
-        self._model = model or os.environ.get("ULTRON_EMBED_MODEL") or DEFAULT_EMBED_MODEL
+        # ULTRON_EMBED_MODEL / ULTRON_EMBED_HOST override the defaults for every
+        # connector (so one embedder, e.g. bge-m3 on the host Ollama, serves memory
+        # and connectors alike).
+        self._model = (
+            model or os.environ.get("ULTRON_EMBED_MODEL") or DEFAULT_EMBED_MODEL
+        )
         if host is None:
             host = (
                 os.environ.get("ULTRON_EMBED_HOST")

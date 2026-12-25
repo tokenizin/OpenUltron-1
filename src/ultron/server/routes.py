@@ -48,7 +48,9 @@ def _unwrap_inference_engine(engine: Any) -> Any:
     return engine
 
 
-def _ollama_http_target(engine: Any, engine_name: str) -> tuple[str, dict[str, str]] | None:
+def _ollama_http_target(
+    engine: Any, engine_name: str
+) -> tuple[str, dict[str, str]] | None:
     """Resolve Ollama base URL and auth headers for pull/delete admin APIs."""
     headers: dict[str, str] = {}
     key = os.environ.get("OLLAMA_API_KEY", "").strip()
@@ -1271,7 +1273,9 @@ async def pull_model(request: Request):
     if not target:
         raise HTTPException(
             status_code=501,
-            detail="Model pulling is only supported when an Ollama engine is configured",
+            detail=(
+                "Model pulling is only supported when an Ollama engine is configured"
+            ),
         )
 
     import httpx as _httpx

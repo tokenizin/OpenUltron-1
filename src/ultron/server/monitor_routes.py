@@ -107,7 +107,7 @@ async def monitor_events(request: Request) -> StreamingResponse:
 
     async def event_stream() -> AsyncIterator[str]:
         if bus is None:
-            yield "data: {\"type\":\"error\",\"message\":\"event bus unavailable\"}\n\n"
+            yield 'data: {"type":"error","message":"event bus unavailable"}\n\n'
             return
 
         queue: asyncio.Queue = asyncio.Queue(maxsize=100)

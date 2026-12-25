@@ -218,7 +218,9 @@ class SessionStore:
         ).fetchall()
         result: List[Dict[str, Any]] = []
         for row in rows:
-            history: List[Dict[str, str]] = json.loads(row["conversation_history"] or "[]")
+            history: List[Dict[str, str]] = json.loads(
+                row["conversation_history"] or "[]"
+            )
             preview = ""
             if history:
                 preview = history[-1].get("content", "")

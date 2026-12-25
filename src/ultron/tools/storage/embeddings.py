@@ -66,9 +66,11 @@ class OllamaEmbedder(Embedder):
     Parameters
     ----------
     model:
-        Ollama model tag; defaults to ``$ULTRON_EMBED_MODEL`` then ``nomic-embed-text`` (768-dim).
+        Ollama model tag; defaults to ``$ULTRON_EMBED_MODEL`` then
+        ``nomic-embed-text`` (768-dim).
     base_url:
-        Ollama server base URL.  Defaults to ``$ULTRON_EMBED_HOST`` then ``http://localhost:11434``.
+        Ollama server base URL.  Defaults to ``$ULTRON_EMBED_HOST`` then
+        ``http://localhost:11434``.
     batch_size:
         Items per HTTP request.  Tuned for Ollama — larger batches help
         throughput but increase memory on the server.
@@ -92,11 +94,13 @@ class OllamaEmbedder(Embedder):
 
         import httpx  # local import to keep module light if unused
 
-        # Precedence: argument > ULTRON_EMBED_MODEL / ULTRON_EMBED_HOST > built-in default.
-        # The env overrides let a container point every retrieval surface at one embedder
-        # (e.g. bge-m3 on the host Ollama) without touching call sites.
+        # Precedence: argument > ULTRON_EMBED_MODEL / ULTRON_EMBED_HOST > built-in
+        # default. The env overrides let a container point every retrieval surface at
+        # one embedder (e.g. bge-m3 on the host Ollama) without touching call sites.
         model = model or os.environ.get("ULTRON_EMBED_MODEL") or "nomic-embed-text"
-        base_url = base_url or os.environ.get("ULTRON_EMBED_HOST") or "http://localhost:11434"
+        base_url = (
+            base_url or os.environ.get("ULTRON_EMBED_HOST") or "http://localhost:11434"
+        )
         self._model = model
         self._base_url = base_url.rstrip("/")
         self._batch_size = max(1, batch_size)

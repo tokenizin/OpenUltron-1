@@ -36,7 +36,7 @@ def test_embedder_host_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_embed_env_overrides(monkeypatch):
-    """ULTRON_EMBED_MODEL / ULTRON_EMBED_HOST steer both embedders; explicit args still win."""
+    """ULTRON_EMBED_MODEL / ULTRON_EMBED_HOST steer both embedders; arguments win."""
     from ultron.connectors.embeddings import OllamaEmbedder as ConnectorEmbedder
     from ultron.tools.storage.embeddings import OllamaEmbedder as StorageEmbedder
 

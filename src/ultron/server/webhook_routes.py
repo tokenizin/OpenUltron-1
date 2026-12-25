@@ -385,9 +385,7 @@ def create_webhook_router(
         header_secret = next(
             (
                 v
-                for v in (
-                    request.headers.get(h, "") for h in _SENDBLUE_SECRET_HEADERS
-                )
+                for v in (request.headers.get(h, "") for h in _SENDBLUE_SECRET_HEADERS)
                 if v
             ),
             "",

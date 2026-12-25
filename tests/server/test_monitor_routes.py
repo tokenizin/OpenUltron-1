@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 try:
     from fastapi.testclient import TestClient
+
     from ultron.server.monitor_routes import monitor_router
     from ultron.server.session_store import SessionStore
 except ImportError:
@@ -48,9 +49,10 @@ def test_monitor_conversations_endpoint():
         body = res.json()
         assert len(body["conversations"]) == 1
         assert body["conversations"][0]["sender_id"] == "carol"
-        assert "thread" in body["conversations"][0]["preview"] or body[
-            "conversations"
-        ][0]["preview"] == "thread me"
+        assert (
+            "thread" in body["conversations"][0]["preview"]
+            or body["conversations"][0]["preview"] == "thread me"
+        )
 
 
 def test_monitor_thread_endpoint():
