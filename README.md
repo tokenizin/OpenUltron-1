@@ -145,7 +145,7 @@ Full write-up: [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md). Found a vulnera
 
 | | |
 |---|---|
-| OS | Windows 10/11 for the desktop orb, Pilot and most PC control (opening apps by name also works on macOS). The server, CLI and HUD also run on macOS/Linux. |
+| OS | Windows 10/11 for Pilot and most PC control (opening apps by name also works on macOS and Linux). The desktop orb, the server, CLI and HUD run on Windows, macOS and Linux. |
 | Python | 3.11 – 3.13 |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python package manager |
 | [Node.js](https://nodejs.org) 22+ | HUD frontend + OmniRoute |
@@ -244,6 +244,8 @@ GEMINI_API_KEY=your-key
 
 `custom` covers any other OpenAI-compatible service (Groq, Mistral, Together, LM Studio and so on). `ULTRON_BRAIN_MODEL=<model>` picks another model from your provider. If the provider fails, Ultron falls back to your local Ollama model. One provider at a time: for automatic failover between several, use OmniRoute.
 
+A thinking model such as Qwen3 on Ollama answers much faster by voice with `ULTRON_BRAIN_EFFORT=none`. It is sent to your provider only when you set it, because some providers refuse it.
+
 ## 5. Your keys file
 
 Create `~/.openjarvis/cloud-keys.env` (on Windows: `C:\Users\<you>\.openjarvis\cloud-keys.env`). The desktop app loads it at start and never logs the values. It lives outside the repo, so it can never be committed.
@@ -275,6 +277,12 @@ ULTRON_STT_LANGUAGE=pt
 ULTRON_REPLY_LANGUAGE=Brazilian Portuguese
 ULTRON_VOICE=pt-BR-AntonioNeural
 ULTRON_DESKTOP_STT=small
+
+# Optional: let Ultron start the product manager agent in CodeNomad by voice.
+# The key needs the scopes session:create and session:read, and only product_manager.
+CODENOMAD_AGENT_KEY=
+# CODENOMAD_URL=http://127.0.0.1:9940
+# CODENOMAD_WORKSPACE=/path/to/a/project/open/in/CodeNomad
 ```
 
 `ULTRON_STT_LANGUAGE` is the Whisper language code the orb listens for (default `en`). Use a multilingual Whisper model with it (`small` or `base`, not the default `base.en`). `ULTRON_REPLY_LANGUAGE` makes the orb always answer in that language, and `ULTRON_VOICE` picks a matching Edge neural voice. In the HUD, pick **Settings → Language you speak → Português (Brasil)**.
@@ -295,6 +303,23 @@ default_model = "ultron-free"
 ```
 
 or double-click **`Start Ultron.cmd`**. This starts OmniRoute and the Ultron server hidden, shows the tray icon and floating orb, and opens the HUD. Right-click the orb or tray icon for options (mute mic, private offline voice, quit).
+
+**macOS (desktop app with the orb):**
+
+```bash
+uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser
+```
+
+Then double-click **`Start Ultron.command`**. The first time, macOS asks to let Terminal use the microphone: say yes, or Ultron can't hear you (you can change it later in System Settings > Privacy & Security > Microphone). The icon sits in the menu bar; right-click the orb for options. The HUD opens in Chrome, Edge, Brave or Chromium if one is installed, else in your default browser. Pilot and floating the HUD are Windows-only for now.
+
+**Linux (desktop app with the orb):**
+
+```bash
+uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser --python 3.11
+.venv/bin/python -m ultron.ultron_desktop --open
+```
+
+Use Python 3.11 on Linux: the wake word's `tflite-runtime` has no Linux wheels for newer Pythons. The tray icon needs AppIndicator support (on Arch: `libayatana-appindicator`, on Ubuntu: `gir1.2-ayatanaappindicator3-0.1`) plus `uv pip install PyGObject`. Without it the app still runs, but the tray icon does not show on Wayland bars such as Waybar. Tk must be installed too (`tk` / `python3-tk`). Install `espeak-ng` for the private offline voice. The HUD opens in Edge, Chromium, Chrome or Brave if one is installed. Pilot and floating the HUD are Windows-only for now, and the orb shows on a dark square because Tk on Linux has no see-through colour.
 
 **Any OS (server + HUD in the browser):**
 
@@ -377,7 +402,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Most wanted: **Pilot on macOS/Linux**, m
 - [x] Pilot mode: Ultron drives your Windows PC
 - [ ] One-click Windows installer
 - [ ] Pilot on macOS and Linux
-- [ ] macOS + Linux desktop orb
+- [x] Linux desktop orb
+- [x] macOS desktop orb
 - [ ] Custom wake words from the settings drawer
 - [ ] More free providers in the default OmniRoute combo
 

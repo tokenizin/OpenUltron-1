@@ -77,30 +77,43 @@ class SessionStore:
     # ------------------------------------------------------------------
 
     @_db_locked
-    def get_or_create(self, sender_id: str, channel_type: str) -> Dict[str, Any]:
+    def get_session(
+        self, sender_id: str, channel_type: str
+    ) -> Optional[Dict[str, Any]]:
+        """Return the session for a sender/channel, or None if none exists.
+
+        Read-only: unlike get_or_create this never inserts a row.
+        """
         row = self._db.execute(
             "SELECT * FROM channel_sessions WHERE sender_id = ? AND channel_type = ?",
             (sender_id, channel_type),
         ).fetchone()
         if row is None:
-            self._db.execute(
-                "INSERT INTO channel_sessions (sender_id, channel_type) VALUES (?, ?)",
-                (sender_id, channel_type),
-            )
-            self._db.commit()
-            return {
-                "sender_id": sender_id,
-                "channel_type": channel_type,
-                "conversation_history": [],
-                "preferred_notification_channel": None,
-                "pending_response": None,
-            }
+            return None
         return {
             "sender_id": row["sender_id"],
             "channel_type": row["channel_type"],
             "conversation_history": json.loads(row["conversation_history"]),
             "preferred_notification_channel": row["preferred_notification_channel"],
             "pending_response": row["pending_response"],
+        }
+
+    @_db_locked
+    def get_or_create(self, sender_id: str, channel_type: str) -> Dict[str, Any]:
+        session = self.get_session(sender_id, channel_type)
+        if session is not None:
+            return session
+        self._db.execute(
+            "INSERT INTO channel_sessions (sender_id, channel_type) VALUES (?, ?)",
+            (sender_id, channel_type),
+        )
+        self._db.commit()
+        return {
+            "sender_id": sender_id,
+            "channel_type": channel_type,
+            "conversation_history": [],
+            "preferred_notification_channel": None,
+            "pending_response": None,
         }
 
     @_db_locked
@@ -194,6 +207,32 @@ class SessionStore:
             (sender_id,),
         ).fetchone()
         return row["channel_type"] if row else None
+
+    @_db_locked
+    def list_recent_sessions(self, limit: int = 100) -> List[Dict[str, Any]]:
+        """Return recent channel sessions with a short preview for monitors."""
+        rows = self._db.execute(
+            "SELECT sender_id, channel_type, conversation_history, updated_at "
+            "FROM channel_sessions ORDER BY updated_at DESC LIMIT ?",
+            (max(1, min(limit, 500)),),
+        ).fetchall()
+        result: List[Dict[str, Any]] = []
+        for row in rows:
+            history: List[Dict[str, str]] = json.loads(
+                row["conversation_history"] or "[]"
+            )
+            preview = ""
+            if history:
+                preview = history[-1].get("content", "")
+            result.append(
+                {
+                    "sender_id": row["sender_id"],
+                    "channel_type": row["channel_type"],
+                    "updated_at": row["updated_at"],
+                    "preview": preview,
+                }
+            )
+        return result
 
     @_db_locked
     def get_notification_targets(self) -> List[Dict[str, str]]:

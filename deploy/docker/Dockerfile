@@ -37,10 +37,22 @@ WORKDIR /app
 # separate layer from the source copy so dependency installs stay cached when
 # only application code changes.
 COPY pyproject.toml uv.lock README.md ./
+# The locked tflite-runtime==2.14.0 (via ultron-desktop's openwakeword) ships
+# Linux wheels only up to cp311, so it cannot install on this image's Python
+# 3.12 — a frozen Linux install fails resolution outright (verified by a real
+# build). Nothing in src/ imports openwakeword (wake word is a desktop-app
+# feature, not the headless server), so drop just that stanza from the
+# exported requirements in this Linux image and fail loudly if it survives.
 RUN pip install --no-cache-dir uv && \
-    uv export --frozen --no-dev --extra server --no-emit-project > requirements.txt && \
+    uv export --frozen --no-dev --extra server --extra voice --extra desktop --extra ultron-desktop --no-emit-project > requirements.txt && \
+    sed -i '/^tflite-runtime==/,/# via openwakeword$/d' requirements.txt && \
+    ! grep -q '^tflite-runtime==' requirements.txt && \
     uv pip install --system --no-deps -r requirements.txt && \
     uv pip install --system --no-deps "maturin>=1.12.6,<2"
+
+# Kokoro's G2P (misaki) needs spaCy's en_core_web_sm. Its runtime auto-install
+# doesn't persist for the unprivileged user, so bake it into the image.
+RUN python3 -m spacy download en_core_web_sm
 
 # Copy the source and the non-src force-include paths (see pyproject
 # [tool.hatch.build.targets.wheel.force-include]) before building the project.
@@ -66,9 +78,19 @@ RUN uv pip install --system --no-deps . && \
 # Stage 3: Runtime
 FROM python:3.12.16-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
 
+# Local Kokoro TTS needs espeak-ng (out-of-dictionary words) and libsndfile.
+# libportaudio2 keeps `import sounddevice` from failing in the voice extra.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends espeak-ng libsndfile1 libportaudio2 && \
+    rm -rf /var/lib/apt/lists/*
+
 COPY --from=builder /usr/local /usr/local
 COPY --from=builder /app /app
 WORKDIR /app
+
+# Kokoro downloads its model from Hugging Face on first use; keep that cache on
+# the persistent /data volume so rebuilds and restarts don't re-download it.
+ENV HF_HOME=/data/huggingface
 
 # Run as an unprivileged user — the server needs no root privileges, so dropping
 # them limits the blast radius of a compromise (#565). The app writes only to

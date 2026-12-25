@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**Start the CodeNomad product manager by voice.** Say "Ultron, ask the product manager
+to review the README". Ultron reads the task back and waits for your yes, starts a
+`product_manager` session through CodeNomad's agent API, and tells you when it is done
+or needs you. "How is the product manager doing?" gives the current state. Needs
+`CODENOMAD_AGENT_KEY` in your keys file; with the owner lock on, only you can start one.
+
 **Vision mode.** Press **Vision mode** (under the core or the eye in the top bar) or
 say "Ultron, vision mode", and your webcam fills the HUD. Show Ultron anything and
 ask: calories in your food, whether the chicken is cooked, how your makeup looks,

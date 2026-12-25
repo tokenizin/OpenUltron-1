@@ -124,7 +124,17 @@ case "$ARCHIVE_TYPE" in
         fi
         ;;
     zip)
-        unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
+        WINDOWS_TAR="${SYSTEMROOT:-}/System32/tar.exe"
+        if command -v unzip &>/dev/null; then
+            unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
+        elif [ -x "$WINDOWS_TAR" ]; then
+            # Git Bash does not always have unzip. The tar that ships with
+            # Windows reads zip files; Git Bash's own GNU tar does not.
+            "$WINDOWS_TAR" -xf "$(cygpath -w "$ARCHIVE_FILE")" -C "$(cygpath -w "$OLLAMA_TMP_DIR")"
+        else
+            echo "unzip not found. Install it and run this script again."
+            exit 1
+        fi
         ;;
 esac
 

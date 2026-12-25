@@ -167,6 +167,34 @@ class TestSendBlueWebhook:
         )
         assert resp.status_code == 200
 
+    def test_duplicate_message_handle_processed_once(self, client, mock_bridge):
+        """Sendblue retries deliveries; a repeated message_handle is dropped."""
+        body = {
+            "from_number": "+19127130720",
+            "content": "Hello",
+            "is_outbound": False,
+            "message_handle": "dup-001",
+        }
+        assert client.post("/webhooks/sendblue", json=body).status_code == 200
+        assert client.post("/webhooks/sendblue", json=body).status_code == 200
+        import time
+
+        time.sleep(0.2)
+        assert mock_bridge.handle_incoming.call_count == 1
+
+    def test_alternate_secret_header_accepted(self, webhook_app, mock_bridge):
+        c = TestClient(webhook_app, headers={"sb-signing-secret": "testsecret"})
+        resp = c.post(
+            "/webhooks/sendblue",
+            json={
+                "from_number": "+19127130720",
+                "content": "Hi",
+                "is_outbound": False,
+                "message_handle": "alt-001",
+            },
+        )
+        assert resp.status_code == 200
+
     def test_no_bridge_returns_200(self, sendblue_channel):
         """When no bridge exists, webhook should not crash."""
         from ultron.server.webhook_routes import create_webhook_router

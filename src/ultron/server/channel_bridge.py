@@ -123,15 +123,40 @@ class ChannelBridge:
     ) -> str:
         self._session_store.get_or_create(sender_id, channel_type)
 
+        self._bus.publish(
+            EventType.CHANNEL_MESSAGE_RECEIVED,
+            {
+                "channel": channel_type,
+                "sender": sender_id,
+                "content": content[:500],
+                "message_id": (metadata or {}).get("message_id", ""),
+            },
+        )
+
         # Command routing
         stripped = content.strip()
         if stripped.startswith("/"):
             result = self._handle_command(sender_id, stripped, channel_type)
             if result is not None:
+                self._publish_channel_sent(channel_type, sender_id, result)
                 return result
 
         # Regular chat — route to UltronSystem.ask()
-        return self._handle_chat(sender_id, stripped, channel_type, max_length)
+        reply = self._handle_chat(sender_id, stripped, channel_type, max_length)
+        self._publish_channel_sent(channel_type, sender_id, reply)
+        return reply
+
+    def _publish_channel_sent(
+        self, channel_type: str, sender_id: str, content: str
+    ) -> None:
+        self._bus.publish(
+            EventType.CHANNEL_MESSAGE_SENT,
+            {
+                "channel": channel_type,
+                "sender": sender_id,
+                "content": (content or "")[:500],
+            },
+        )
 
     # --------------------------------------------------------------
     # Command parsing

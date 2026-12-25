@@ -71,3 +71,46 @@ def test_paid_providers_that_refuse_a_temperature_never_get_one(monkeypatch):
         except b.httpx.ConnectError:
             pass
         assert sent["model"] and "temperature" not in sent
+
+
+def test_custom_provider_uses_the_named_model_for_plain_replies(monkeypatch):
+    monkeypatch.setenv("ULTRON_PROVIDER", "custom")
+    monkeypatch.setenv("ULTRON_API_BASE", "https://llm.example/v1")
+    monkeypatch.setenv("ULTRON_API_KEY", "k")
+    monkeypatch.setattr(b, "BRAIN_MODEL", "qwen3:8b")
+    assert b._endpoint(b.CLOUD_MODEL)[2] == "qwen3:8b"  # was "", which providers refuse
+
+
+def test_reasoning_effort_reaches_a_keyed_provider_only_when_set(monkeypatch):
+    sent = []
+
+    def refuse(*args, **kw):
+        sent.append(kw["json"])
+        raise b.httpx.ConnectError("stop here")
+
+    key = {"Authorization": "Bearer k"}
+    monkeypatch.setattr(b, "_endpoint", lambda model: ("https://llm.example", key, "m"))
+    monkeypatch.setattr(b.httpx, "stream", refuse)
+    monkeypatch.setattr(b.httpx, "post", refuse)
+    monkeypatch.setattr(b, "_local", lambda m: {"content": ""})
+    monkeypatch.setattr(b, "_local_stream", lambda m: iter(()))
+
+    def ask():
+        sent.clear()
+        hi = [{"role": "user", "content": "hi"}]
+        list(b._chat_stream(hi, own_browser=False))
+        b._chat(hi, tools=False)
+        assert len(sent) >= 2
+        return {body.get("reasoning_effort") for body in sent}
+
+    monkeypatch.delenv("ULTRON_BRAIN_EFFORT", raising=False)
+    assert ask() == {None}
+    monkeypatch.setenv("ULTRON_BRAIN_EFFORT", "none")
+    assert ask() == {"none"}
+
+
+def test_local_fallback_sends_the_ollama_key(monkeypatch):
+    monkeypatch.setenv("OLLAMA_API_KEY", "k")
+    assert b._local_headers() == {"Authorization": "Bearer k"}
+    monkeypatch.delenv("OLLAMA_API_KEY")
+    assert b._local_headers() == {}

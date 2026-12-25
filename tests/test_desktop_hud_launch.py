@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -35,7 +36,11 @@ def test_ensure_services_starts_hud_with_python_module_not_ultron_exe(
 
     assert len(calls) == 1
     cmd = calls[0]
-    expected_py = str(tmp_path / ".venv" / "Scripts" / "python.exe")
+    expected_py = (
+        str(tmp_path / ".venv" / "Scripts" / "python.exe")
+        if sys.platform == "win32"
+        else sys.executable
+    )
     assert cmd[:4] == [expected_py, "-m", "ultron.cli", "gui"]
     assert cmd[4:] == [
         "--no-browser",

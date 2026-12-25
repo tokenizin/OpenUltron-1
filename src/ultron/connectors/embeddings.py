@@ -50,13 +50,22 @@ class OllamaEmbedder:
     def __init__(
         self,
         *,
-        model: str = DEFAULT_EMBED_MODEL,
+        model: Optional[str] = None,
         host: Optional[str] = None,
         timeout: float = 30.0,
     ) -> None:
-        self._model = model
+        # ULTRON_EMBED_MODEL / ULTRON_EMBED_HOST override the defaults for every
+        # connector (so one embedder, e.g. bge-m3 on the host Ollama, serves memory
+        # and connectors alike).
+        self._model = (
+            model or os.environ.get("ULTRON_EMBED_MODEL") or DEFAULT_EMBED_MODEL
+        )
         if host is None:
-            host = os.environ.get("OLLAMA_HOST") or DEFAULT_OLLAMA_HOST
+            host = (
+                os.environ.get("ULTRON_EMBED_HOST")
+                or os.environ.get("OLLAMA_HOST")
+                or DEFAULT_OLLAMA_HOST
+            )
         self._host = host.rstrip("/")
         self._timeout = timeout
         self._dim: Optional[int] = None

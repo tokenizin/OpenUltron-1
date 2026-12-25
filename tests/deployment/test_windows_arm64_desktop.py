@@ -6,6 +6,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -86,6 +87,44 @@ def test_stages_arm64_runtime_even_from_emulated_git_bash(
     assert (runtime / "LICENSE").read_bytes() == b"license notice"
     assert (runtime / "lib/ollama/ggml-cpu.dll").read_bytes() == b"CPU runtime"
     assert not (runtime / "ollama.exe").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-ins are scripts")
+@pytest.mark.parametrize("windows_tar", [True, False])
+def test_unpacks_with_the_tar_of_windows_when_unzip_is_missing(
+    sidecar_download, tmp_path, windows_tar
+):
+    script, _, env = sidecar_download
+    without_unzip = tmp_path / "without_unzip.sh"
+    without_unzip.write_text(
+        "unzip() { return 127; }\n"
+        'command() { [ "$2" != unzip ] && builtin command "$@"; }\n'
+    )
+    env["BASH_ENV"] = str(without_unzip)
+    env["SYSTEMROOT"] = str(tmp_path / "windows")
+    if windows_tar:
+        cygpath = tmp_path / "stubs/cygpath"
+        cygpath.write_text('#!/bin/bash\nprintf "%s" "$2"\n')
+        cygpath.chmod(0o755)
+        tar = tmp_path / "windows/System32/tar.exe"
+        tar.parent.mkdir(parents=True)
+        tar.write_text(
+            f"#!{sys.executable}\nimport sys, zipfile\n"
+            "_, mode, archive, to, folder = sys.argv\n"
+            'assert (mode, to) == ("-xf", "-C")\n'
+            "zipfile.ZipFile(archive).extractall(folder)\n"
+        )
+        tar.chmod(0o755)
+    result = download(script, env, ARM_TARGET)
+    binaries = script.parent.parent / "binaries"
+    if windows_tar:
+        assert result.returncode == 0, result.stderr
+        runtime = binaries / f"ollama-runtime-{ARM_TARGET}"
+        assert (runtime / "lib/ollama/ggml-cpu.dll").read_bytes() == b"CPU runtime"
+    else:
+        assert result.returncode == 1
+        assert "unzip not found" in result.stdout
+        assert not (binaries / f"ollama-{ARM_TARGET}.exe").exists()
 
 
 def test_rejects_arm64_archive_without_inference_runtime(sidecar_download):
